@@ -1,0 +1,152 @@
+/* ==========================================================================
+   CashTracker — Soft Premium Design System (Copilot Money / Apple Wallet Feel)
+   Layer 1: Primitives | Layer 2: Semantic | Layer 3: Component
+   ========================================================================== */
+
+:root {
+  /* --- Layer 1: Low-Glare Neutrals --- */
+  --p-white: #ffffff;
+  --p-cloud-50: #f4f5f7;
+  --p-cloud-100: #eceef2;
+  --p-cloud-200: #e2e5eb;
+  --p-slate-400: #8c92a0;
+  --p-slate-500: #636978;
+  --p-slate-600: #464b58;
+  --p-ink-900: #1c1e21;
+
+  --p-graphite-950: #131416;
+  --p-graphite-900: #1b1d21;
+  --p-graphite-850: #212429;
+  --p-graphite-800: #272b32;
+  --p-pearl-100: #ecece9;
+  --p-pearl-300: #a4a8b3;
+  --p-pearl-500: #6d7280;
+
+  /* --- Layer 1: Gentle Accents & Financial Semantics --- */
+  --p-indigo-500: #5b7cfa;
+  --p-indigo-600: #4b6bf5;
+  --p-indigo-700: #3d5be0;
+
+  --p-sage-400: #4ec292;
+  --p-sage-600: #268c64;
+  --p-coral-400: #f07470;
+  --p-coral-600: #d14d49;
+  --p-amber-400: #eab354;
+  --p-amber-600: #b87c16;
+  --p-sky-400: #63aef2;
+  --p-sky-600: #2c78bd;
+
+  /* --- Layer 1: Typography, Radii & Motion --- */
+  --font-sans: "Geist Variable", "Geist", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+
+  --radius-sm: 10px;
+  --radius-md: 14px;
+  --radius-lg: 20px;
+  --radius-card: 20px;
+  --radius-full: 9999px;
+
+  --ease-smooth: cubic-bezier(0.22, 1, 0.36, 1);
+
+  --sidebar-width: 216px;
+  --sidebar-collapsed: 70px;
+  --topbar-height: 60px;
+}
+
+/* ==========================================================================
+   Layer 2: Semantic Tokens — Airy Cloud Light
+   ========================================================================== */
+:root,
+[data-theme="light"] {
+  --bg-canvas: var(--p-cloud-50);
+  --bg-surface: var(--p-white);
+  --bg-surface-raised: var(--p-white);
+  --bg-subtle: var(--p-cloud-100);
+  --bg-hover: rgba(28, 30, 33, 0.045);
+
+  --fg-primary: var(--p-ink-900);
+  --fg-secondary: var(--p-slate-500);
+  --fg-muted: var(--p-slate-400);
+  --fg-inverse: var(--p-white);
+
+  --border-subtle: rgba(28, 30, 33, 0.06);
+  --border-strong: rgba(28, 30, 33, 0.12);
+
+  --accent: var(--p-indigo-600);
+  --accent-hover: var(--p-indigo-700);
+  --accent-soft: rgba(75, 107, 245, 0.1);
+  --accent-fg: var(--p-white);
+
+  --fin-income: var(--p-sage-600);
+  --fin-income-bg: rgba(38, 140, 100, 0.1);
+  --fin-expense: var(--p-coral-600);
+  --fin-expense-bg: rgba(209, 77, 73, 0.1);
+  --fin-warning: var(--p-amber-600);
+  --fin-warning-bg: rgba(184, 124, 22, 0.1);
+  --fin-transfer: var(--p-sky-600);
+  --fin-transfer-bg: rgba(44, 120, 189, 0.1);
+
+  --shadow-sm: 0 1px 2px rgba(18, 22, 33, 0.03), 0 4px 14px rgba(18, 22, 33, 0.04);
+  --shadow-md: 0 8px 24px rgba(18, 22, 33, 0.07), 0 2px 6px rgba(18, 22, 33, 0.04);
+  --shadow-focus: 0 0 0 3px rgba(75, 107, 245, 0.22);
+
+  /* Layer 3: Component Tokens */
+  --btn-primary-bg: var(--accent);
+  --btn-primary-hover: var(--accent-hover);
+  --btn-primary-fg: var(--accent-fg);
+  --btn-secondary-bg: var(--bg-surface);
+  --btn-secondary-hover: var(--bg-subtle);
+  --btn-secondary-border: var(--border-subtle);
+  --input-bg: var(--bg-subtle);
+  --input-border: transparent;
+  --input-focus: var(--accent);
+  --sidebar-bg: rgba(255, 255, 255, 0.72);
+}
+
+/* ==========================================================================
+   Layer 2: Semantic Tokens — Low-Glare Soft Graphite Dark
+   ========================================================================== */
+[data-theme="dark"] {
+  --bg-canvas: var(--p-graphite-950);
+  --bg-surface: var(--p-graphite-900);
+  --bg-surface-raised: var(--p-graphite-850);
+  --bg-subtle: var(--p-graphite-850);
+  --bg-hover: rgba(236, 236, 233, 0.055);
+
+  --fg-primary: var(--p-pearl-100);
+  --fg-secondary: var(--p-pearl-300);
+  --fg-muted: var(--p-pearl-500);
+  --fg-inverse: var(--p-graphite-950);
+
+  --border-subtle: rgba(255, 255, 255, 0.055);
+  --border-strong: rgba(255, 255, 255, 0.12);
+
+  --accent: var(--p-indigo-500);
+  --accent-hover: #6d8bfa;
+  --accent-soft: rgba(91, 124, 250, 0.15);
+  --accent-fg: #ffffff;
+
+  --fin-income: var(--p-sage-400);
+  --fin-income-bg: rgba(78, 194, 146, 0.14);
+  --fin-expense: var(--p-coral-400);
+  --fin-expense-bg: rgba(240, 116, 112, 0.14);
+  --fin-warning: var(--p-amber-400);
+  --fin-warning-bg: rgba(234, 179, 84, 0.14);
+  --fin-transfer: var(--p-sky-400);
+  --fin-transfer-bg: rgba(99, 174, 242, 0.14);
+
+  --shadow-sm: 0 2px 10px rgba(0, 0, 0, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.03);
+  --shadow-md: 0 14px 36px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  --shadow-focus: 0 0 0 3px rgba(91, 124, 250, 0.28);
+
+  /* Layer 3: Component Tokens */
+  --btn-primary-bg: var(--accent);
+  --btn-primary-hover: var(--accent-hover);
+  --btn-primary-fg: var(--accent-fg);
+  --btn-secondary-bg: var(--bg-surface-raised);
+  --btn-secondary-hover: var(--p-graphite-800);
+  --btn-secondary-border: var(--border-subtle);
+  --input-bg: var(--bg-surface-raised);
+  --input-border: transparent;
+  --input-focus: var(--accent);
+  --sidebar-bg: #16171b;
+}
