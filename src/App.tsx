@@ -90,6 +90,9 @@ function App() {
 
   const [txModalOpen, setTxModalOpen] = useState(false);
   const [txModalMode, setTxModalMode] = useState<TransactionType>("expense");
+  const [selectedAccountId, setSelectedAccountId] = useState<string | null>(null);
+  const [txPresetAccountId, setTxPresetAccountId] = useState<string | null>(null);
+  const [txPresetCategoryId, setTxPresetCategoryId] = useState<string | null>(null);
 
   const refreshData = useCallback(async () => {
     const [settings, accounts, cats, allocs, txs, recs] = await Promise.all([
@@ -220,10 +223,65 @@ function App() {
   };
 
   // --- Transactions & Transfers ---
-  const handleOpenTransaction = (mode: TransactionType) => {
-    setTxModalMode(mode);
-    setTxModalOpen(true);
-  };
+  const handleOpenTransaction = useCallback(
+    (
+      mode: TransactionType,
+      accountOverride?: string | null,
+      categoryOverride?: string | null,
+    ) => {
+      setTxModalMode(mode);
+      setTxPresetAccountId(accountOverride ?? selectedAccountId);
+      setTxPresetCategoryId(categoryOverride ?? null);
+      setTxModalOpen(true);
+    },
+    [selectedAccountId],
+  );
+
+  // Desktop keyboard shortcuts: E (Expense), I (Income), T (Transfer)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (
+        showSplash ||
+        accountModalOpen ||
+        Boolean(allocatingAccount) ||
+        Boolean(rebalancingAccount) ||
+        txModalOpen
+      ) {
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      const key = e.key.toLowerCase();
+      if (key === "e") {
+        e.preventDefault();
+        handleOpenTransaction("expense");
+      } else if (key === "i") {
+        e.preventDefault();
+        handleOpenTransaction("income");
+      } else if (key === "t") {
+        e.preventDefault();
+        handleOpenTransaction("transfer");
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [
+    showSplash,
+    accountModalOpen,
+    allocatingAccount,
+    rebalancingAccount,
+    txModalOpen,
+    handleOpenTransaction,
+  ]);
 
   const handleRecordExpense = async (input: RecordExpenseInput) => {
     await recordExpense(input);
@@ -319,12 +377,17 @@ function App() {
                   allocations={allocations}
                   recurring={recurring}
                   currency={currency}
+                  selectedAccountId={selectedAccountId}
+                  onSelectAccount={setSelectedAccountId}
                   onAddAccount={handleOpenCreateAccount}
                   onEditAccount={handleOpenEditAccount}
                   onArchiveAccount={handleArchiveAccount}
                   onEditAllocations={(acc) => setAllocatingAccount(acc)}
                   onRebalanceAccount={(acc) => setRebalancingAccount(acc)}
                   onPostRecurring={handlePostRecurring}
+                  onQuickSpendEnvelope={(accId, catId) =>
+                    handleOpenTransaction("expense", accId, catId)
+                  }
                 />
               ) : activeNav === "accounts" ? (
                 <AccountsView
@@ -420,6 +483,8 @@ function App() {
           open={txModalOpen}
           onClose={() => setTxModalOpen(false)}
           initialMode={txModalMode}
+          initialAccountId={txPresetAccountId}
+          initialCategoryId={txPresetCategoryId}
           accounts={activeAccounts}
           categories={categories}
           allocations={allocations}

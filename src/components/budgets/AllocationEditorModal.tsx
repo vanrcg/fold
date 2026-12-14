@@ -1,12 +1,17 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { motion } from "motion/react";
 import { Plus, Trash2 } from "lucide-react";
 import type { Account, AccountAllocation, Category } from "../../types/domain";
 import {
   formatMoney,
+  fromCentavos,
+  getCurrencySymbol,
   getSpendableBalance,
   rebalanceEnvelopes,
+  toCentavos,
   validateAllocationPercents,
 } from "../../lib/finance";
+import { SPRING_CRISP } from "../../lib/motion";
 import type { AllocationDraft } from "../../lib/db";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
@@ -22,6 +27,8 @@ export const CATEGORY_COLOR_SWATCHES = [
   "#e879a8", // Dusty Rose
   "#7a8899", // Cool Slate
 ];
+
+type InputMode = "percent" | "amount";
 
 interface AllocationEditorModalProps {
   open: boolean;
@@ -49,9 +56,9 @@ export function AllocationEditorModal({
   onSave,
 }: AllocationEditorModalProps) {
   const [rows, setRows] = useState<{ categoryId: string; targetPercent: number }[]>([]);
+  const [inputMode, setInputMode] = useState<InputMode>("percent");
   const [applyToBalances, setApplyToBalances] = useState(true);
 
-  // Inline quick-create category state
   const [newCatName, setNewCatName] = useState("");
   const [newCatColor, setNewCatColor] = useState(CATEGORY_COLOR_SWATCHES[0]);
   const [creatingCat, setCreatingCat] = useState(false);
@@ -59,8 +66,14 @@ export function AllocationEditorModal({
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
-  const isFirstSetup = existingAllocations.length === 0 ||
+  const isFirstSetup =
+    existingAllocations.length === 0 ||
     existingAllocations.every((a) => a.allocated_amount === 0);
+
+  const spendable = account
+    ? getSpendableBalance(account.total_balance, account.maintaining_balance)
+    : 0;
+  const currencySymbol = getCurrencySymbol(currency);
 
   useEffect(() => {
     if (!open || !account) return;
@@ -70,6 +83,7 @@ export function AllocationEditorModal({
         targetPercent: a.target_percent,
       })),
     );
+    setInputMode("percent");
     setApplyToBalances(isFirstSetup);
     setNewCatName("");
     setNewCatColor(
@@ -80,10 +94,6 @@ export function AllocationEditorModal({
   }, [open, account, existingAllocations, isFirstSetup, categories.length]);
 
   const validation = useMemo(() => validateAllocationPercents(rows), [rows]);
-
-  const spendable = account
-    ? getSpendableBalance(account.total_balance, account.maintaining_balance)
-    : 0;
 
   const previewSplit = useMemo(() => {
     if (!account || !validation.valid) return null;
@@ -105,13 +115,23 @@ export function AllocationEditorModal({
 
   const handlePercentChange = (categoryId: string, nextVal: number) => {
     const clamped = Number.isFinite(nextVal)
-      ? Math.max(0, Math.min(100, nextVal))
+      ? Math.max(0, Math.min(100, Number(nextVal.toFixed(2))))
       : 0;
     setRows((prev) =>
       prev.map((r) =>
         r.categoryId === categoryId ? { ...r, targetPercent: clamped } : r,
       ),
     );
+  };
+
+  const handleExactAmountChange = (categoryId: string, rawMajor: string) => {
+    if (spendable <= 0) return;
+    const cleaned = rawMajor.replace(/,/g, "").trim();
+    const num = cleaned ? Number(cleaned) : 0;
+    if (!Number.isFinite(num) || num < 0) return;
+    const centavos = toCentavos(num);
+    const pct = Math.min(100, Number(((centavos / spendable) * 100).toFixed(2)));
+    handlePercentChange(categoryId, pct);
   };
 
   const handleRemoveRow = (categoryId: string) => {
@@ -193,12 +213,9 @@ export function AllocationEditorModal({
         onSubmit={handleSubmit}
         className="space-y-4 max-h-[68vh] overflow-y-auto pr-1"
       >
-        {/* Total Allocation Meter */}
-        <div className="rounded-[var(--radius-md)] bg-[var(--bg-subtle)] p-3.5 space-y-2">
-          <div className="flex items-center justify-between text-xs">
-            <span className="font-medium text-[var(--fg-secondary)]">
-              Allocated target
-            </span>
+        {/* Total Allocation Meter + % / Amount Mode Toggle */}
+        <div className="rounded-[var(--radius-md)] bg-[var(--bg-subtle)] p-3.5 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
             <div className="flex items-center gap-2 font-money">
               <span
                 className={`font-semibold ${
@@ -207,13 +224,48 @@ export function AllocationEditorModal({
                     : "text-[var(--fin-expense)]"
                 }`}
               >
-                {validation.totalPercent}%
+                {Number(validation.totalPercent.toFixed(2))}%
               </span>
               <Badge tone={validation.valid ? "neutral" : "expense"}>
                 {validation.valid
-                  ? `${validation.unallocatedPercent}% unallocated`
+                  ? `${Number(validation.unallocatedPercent.toFixed(2))}% unallocated`
                   : "Over 100%"}
               </Badge>
+            </div>
+
+            <div className="inline-flex rounded-full bg-[var(--bg-surface)] p-0.5 text-[11px]">
+              {(
+                [
+                  { id: "percent", label: "% Percent" },
+                  { id: "amount", label: `${currencySymbol} Amount` },
+                ] as const
+              ).map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  disabled={m.id === "amount" && spendable <= 0}
+                  title={
+                    m.id === "amount" && spendable <= 0
+                      ? "Add a spendable balance first to allocate by exact amount"
+                      : undefined
+                  }
+                  onClick={() => setInputMode(m.id)}
+                  className={`relative rounded-full px-2.5 py-0.5 font-medium transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                    inputMode === m.id
+                      ? "text-white"
+                      : "text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]"
+                  }`}
+                >
+                  {inputMode === m.id && (
+                    <motion.span
+                      layoutId="alloc-input-mode"
+                      transition={SPRING_CRISP}
+                      className="absolute inset-0 rounded-full bg-[var(--accent)]"
+                    />
+                  )}
+                  <span className="relative z-10">{m.label}</span>
+                </button>
+              ))}
             </div>
           </div>
 
@@ -230,7 +282,7 @@ export function AllocationEditorModal({
           </div>
         </div>
 
-        {/* Active Category Sliders */}
+        {/* Active Category Rows */}
         {rows.length === 0 ? (
           <p className="py-2 text-center text-xs text-[var(--fg-muted)]">
             Add or create a category below to split this account&apos;s spendable
@@ -241,7 +293,9 @@ export function AllocationEditorModal({
             {rows.map((row) => {
               const cat = categories.find((c) => c.id === row.categoryId);
               if (!cat) return null;
-              const previewAmt = previewSplit?.allocations[cat.id] ?? 0;
+              const previewAmt =
+                previewSplit?.allocations[cat.id] ??
+                Math.round((spendable * row.targetPercent) / 100);
 
               return (
                 <div
@@ -260,26 +314,54 @@ export function AllocationEditorModal({
                     </div>
 
                     <div className="flex items-center gap-2">
-                      <span className="font-money text-[11px] text-[var(--fg-muted)]">
-                        {formatMoney(previewAmt, currency)}
-                      </span>
-                      <div className="relative flex items-center">
-                        <input
-                          type="number"
-                          min={0}
-                          max={100}
-                          step={1}
-                          value={row.targetPercent}
-                          onChange={(e) =>
-                            handlePercentChange(cat.id, Number(e.target.value))
-                          }
-                          aria-label={`${cat.name} percentage`}
-                          className="h-7 w-14 rounded-[var(--radius-sm)] bg-[var(--bg-subtle)] px-2 pr-5 text-right font-money text-xs text-[var(--fg-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]/40"
-                        />
-                        <span className="pointer-events-none absolute right-1.5 text-[11px] text-[var(--fg-muted)]">
-                          %
-                        </span>
-                      </div>
+                      {inputMode === "percent" ? (
+                        <>
+                          <span className="font-money text-[11px] text-[var(--fg-muted)]">
+                            {formatMoney(previewAmt, currency)}
+                          </span>
+                          <div className="relative flex items-center">
+                            <input
+                              type="number"
+                              min={0}
+                              max={100}
+                              step="any"
+                              value={row.targetPercent}
+                              onChange={(e) =>
+                                handlePercentChange(cat.id, Number(e.target.value))
+                              }
+                              aria-label={`${cat.name} percentage`}
+                              className="h-7 w-16 rounded-[var(--radius-sm)] bg-[var(--bg-subtle)] px-2 pr-5 text-right font-money text-xs text-[var(--fg-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]/40"
+                            />
+                            <span className="pointer-events-none absolute right-1.5 text-[11px] text-[var(--fg-muted)]">
+                              %
+                            </span>
+                          </div>
+                        </>
+                      ) : (
+                        <>
+                          <span className="font-money text-[11px] text-[var(--fg-muted)]">
+                            {row.targetPercent}%
+                          </span>
+                          <div className="relative flex items-center">
+                            <span className="pointer-events-none absolute left-2 text-[11px] text-[var(--fg-muted)] font-money">
+                              {currencySymbol}
+                            </span>
+                            <input
+                              type="number"
+                              min={0}
+                              max={fromCentavos(spendable)}
+                              step="any"
+                              value={fromCentavos(previewAmt)}
+                              onChange={(e) =>
+                                handleExactAmountChange(cat.id, e.target.value)
+                              }
+                              aria-label={`${cat.name} exact amount`}
+                              className="h-7 w-24 rounded-[var(--radius-sm)] bg-[var(--bg-subtle)] pl-6 pr-2 text-right font-money text-xs text-[var(--fg-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]/40"
+                            />
+                          </div>
+                        </>
+                      )}
+
                       <button
                         type="button"
                         onClick={() => handleRemoveRow(cat.id)}

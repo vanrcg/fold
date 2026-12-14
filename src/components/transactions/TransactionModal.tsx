@@ -11,6 +11,8 @@ import type {
 import {
   checkMaintainingBalance,
   formatMoney,
+  getAllocatableInflow,
+  getCurrencySymbol,
   getSpendableBalance,
   splitAmountByTargets,
   toCentavos,
@@ -29,6 +31,8 @@ interface TransactionModalProps {
   open: boolean;
   onClose: () => void;
   initialMode: TransactionType;
+  initialAccountId?: string | null;
+  initialCategoryId?: string | null;
   accounts: Account[];
   categories: Category[];
   allocations: AccountAllocation[];
@@ -57,6 +61,8 @@ export function TransactionModal({
   open,
   onClose,
   initialMode,
+  initialAccountId,
+  initialCategoryId,
   accounts,
   categories,
   allocations,
@@ -81,11 +87,14 @@ export function TransactionModal({
   useEffect(() => {
     if (!open) return;
     setMode(initialMode);
-    const first = accounts[0]?.id ?? "";
-    const second = accounts[1]?.id ?? "";
+    const hasInitial =
+      initialAccountId && accounts.some((a) => a.id === initialAccountId);
+    const first = hasInitial ? initialAccountId : (accounts[0]?.id ?? "");
+    const second =
+      accounts.find((a) => a.id !== first)?.id ?? accounts[1]?.id ?? "";
     setAccountId(first);
     setToAccountId(second);
-    setCategoryId("");
+    setCategoryId(initialCategoryId ?? "");
     setRouteMode("auto");
     setToCategoryId("");
     setAmountInput("");
@@ -94,7 +103,7 @@ export function TransactionModal({
     setOverrideMaintaining(false);
     setError(null);
     setSubmitting(false);
-  }, [open, initialMode, accounts]);
+  }, [open, initialMode, initialAccountId, initialCategoryId, accounts]);
 
   // Reset override when amount or source account changes
   useEffect(() => {
@@ -137,23 +146,42 @@ export function TransactionModal({
     );
   }, [sourceAccount, mode, amountCentavos]);
 
+  const targetAccountForSplit =
+    mode === "transfer" ? destAccount : sourceAccount;
+
+  const inflowBreakdown = useMemo(() => {
+    if (
+      (mode !== "income" && mode !== "transfer") ||
+      !targetAccountForSplit ||
+      amountCentavos <= 0
+    ) {
+      return null;
+    }
+    return getAllocatableInflow(
+      targetAccountForSplit.total_balance,
+      targetAccountForSplit.maintaining_balance,
+      amountCentavos,
+    );
+  }, [mode, targetAccountForSplit, amountCentavos]);
+
   const autoSplitPreview = useMemo(() => {
     if (
       (mode !== "income" && mode !== "transfer") ||
       routeMode !== "auto" ||
-      amountCentavos <= 0 ||
+      !inflowBreakdown ||
+      inflowBreakdown.allocatable <= 0 ||
       targetAllocs.length === 0
     ) {
       return null;
     }
     return splitAmountByTargets(
-      amountCentavos,
+      inflowBreakdown.allocatable,
       targetAllocs.map((a) => ({
         categoryId: a.category_id,
         targetPercent: a.target_percent,
       })),
     );
-  }, [mode, routeMode, amountCentavos, targetAllocs]);
+  }, [mode, routeMode, inflowBreakdown, targetAllocs]);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -323,7 +351,7 @@ export function TransactionModal({
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <Input
               label="Amount"
-              prefixText="₱"
+              prefixText={getCurrencySymbol(currency)}
               mono
               inputMode="decimal"
               placeholder="0.00"
@@ -504,6 +532,15 @@ export function TransactionModal({
                     );
                   })}
                 </select>
+              )}
+
+              {inflowBreakdown && inflowBreakdown.reserveTopUp > 0 && (
+                <p className="rounded-[var(--radius-sm)] bg-[var(--fin-warning-bg)] px-2.5 py-1.5 text-[11px] font-medium text-[var(--fin-warning)]">
+                  {formatMoney(inflowBreakdown.reserveTopUp, currency)} restores
+                  maintaining reserve ·{" "}
+                  {formatMoney(inflowBreakdown.allocatable, currency)} splits
+                  into envelopes
+                </p>
               )}
 
               {routeMode === "auto" && targetAllocs.length === 0 && (

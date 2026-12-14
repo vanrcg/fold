@@ -36,6 +36,20 @@ export function fromCentavos(centavos: Centavos): number {
   return centavos / 100;
 }
 
+const CURRENCY_SYMBOLS: Record<string, string> = {
+  PHP: "₱",
+  USD: "$",
+  EUR: "€",
+  GBP: "£",
+  JPY: "¥",
+  SGD: "S$",
+  AUD: "A$",
+};
+
+export function getCurrencySymbol(currency = "PHP"): string {
+  return CURRENCY_SYMBOLS[currency] ?? currency;
+}
+
 export function formatMoney(centavos: Centavos, currency = "PHP"): string {
   return new Intl.NumberFormat("en-PH", {
     style: "currency",
@@ -51,6 +65,28 @@ export function getSpendableBalance(
   maintainingBalance: Centavos,
 ): Centavos {
   return Math.max(0, totalBalance - Math.max(0, maintainingBalance));
+}
+
+/**
+ * Splits an incoming deposit/transfer into maintaining-reserve refill vs allocatable spendable cash.
+ * Ensures envelopes never over-allocate when a card is below its maintaining balance.
+ */
+export function getAllocatableInflow(
+  currentTotal: Centavos,
+  maintainingBalance: Centavos,
+  inflowAmount: Centavos,
+): { reserveTopUp: Centavos; allocatable: Centavos } {
+  if (!Number.isInteger(inflowAmount) || inflowAmount < 0) {
+    throw new Error("Inflow amount must be a non-negative integer in centavos");
+  }
+  const beforeSpendable = getSpendableBalance(currentTotal, maintainingBalance);
+  const afterSpendable = getSpendableBalance(
+    currentTotal + inflowAmount,
+    maintainingBalance,
+  );
+  const allocatable = Math.max(0, afterSpendable - beforeSpendable);
+  const reserveTopUp = inflowAmount - allocatable;
+  return { reserveTopUp, allocatable };
 }
 
 export function checkMaintainingBalance(

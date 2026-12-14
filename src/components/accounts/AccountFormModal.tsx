@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { motion } from "motion/react";
 import type { Account, AccountType, CardNetwork } from "../../types/domain";
-import { fromCentavos, toCentavos } from "../../lib/finance";
+import { fromCentavos, getCurrencySymbol, toCentavos } from "../../lib/finance";
 import { SPRING_CRISP } from "../../lib/motion";
 import { Button } from "../ui/Button";
 import { Input } from "../ui/Input";
@@ -249,7 +249,7 @@ export function AccountFormModal({
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <Input
             label="Total balance"
-            prefixText="₱"
+            prefixText={getCurrencySymbol(currency)}
             mono
             inputMode="decimal"
             placeholder="0.00"
@@ -258,7 +258,7 @@ export function AccountFormModal({
           />
           <Input
             label="Maintaining balance"
-            prefixText="₱"
+            prefixText={getCurrencySymbol(currency)}
             mono
             inputMode="decimal"
             placeholder="0.00"

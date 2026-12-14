@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
   AlertTriangle,
@@ -43,12 +43,15 @@ interface VaultOverviewProps {
   allocations: AccountAllocation[];
   recurring: RecurringTransaction[];
   currency: string;
+  selectedAccountId: string | null;
+  onSelectAccount: (accountId: string | null) => void;
   onAddAccount: (defaultType?: AccountType) => void;
   onEditAccount: (account: Account) => void;
   onArchiveAccount: (account: Account) => void;
   onEditAllocations: (account: Account) => void;
   onRebalanceAccount: (account: Account) => void;
   onPostRecurring: (item: RecurringTransaction) => Promise<void>;
+  onQuickSpendEnvelope: (accountId: string, categoryId: string) => void;
 }
 
 export function VaultOverview({
@@ -57,28 +60,29 @@ export function VaultOverview({
   allocations,
   recurring,
   currency,
+  selectedAccountId,
+  onSelectAccount,
   onAddAccount,
   onEditAccount,
   onArchiveAccount,
   onEditAllocations,
   onRebalanceAccount,
   onPostRecurring,
+  onQuickSpendEnvelope,
 }: VaultOverviewProps) {
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-
   useEffect(() => {
     if (accounts.length === 0) {
-      setSelectedId(null);
+      if (selectedAccountId !== null) onSelectAccount(null);
       return;
     }
-    if (!selectedId || !accounts.some((a) => a.id === selectedId)) {
-      setSelectedId(accounts[0].id);
+    if (!selectedAccountId || !accounts.some((a) => a.id === selectedAccountId)) {
+      onSelectAccount(accounts[0].id);
     }
-  }, [accounts, selectedId]);
+  }, [accounts, selectedAccountId, onSelectAccount]);
 
   const selected = useMemo(
-    () => accounts.find((a) => a.id === selectedId) ?? accounts[0] ?? null,
-    [accounts, selectedId],
+    () => accounts.find((a) => a.id === selectedAccountId) ?? accounts[0] ?? null,
+    [accounts, selectedAccountId],
   );
 
   const totals = useMemo(() => {
@@ -328,7 +332,7 @@ export function VaultOverview({
                       ink={preset.ink}
                       currency={currency}
                       selected={selected?.id === card.id}
-                      onClick={() => setSelectedId(card.id)}
+                      onClick={() => onSelectAccount(card.id)}
                     />
                   </motion.div>
                 );
@@ -397,7 +401,7 @@ export function VaultOverview({
                     maintainingBalance={acc.maintaining_balance}
                     currency={currency}
                     selected={selected?.id === acc.id}
-                    onClick={() => setSelectedId(acc.id)}
+                    onClick={() => onSelectAccount(acc.id)}
                   />
                 </motion.div>
               ))}
@@ -558,6 +562,9 @@ export function VaultOverview({
                           selectedTargetSplit?.allocations[al.category_id] ?? 0
                         }
                         currency={currency}
+                        onClick={() =>
+                          onQuickSpendEnvelope(selected.id, al.category_id)
+                        }
                       />
                     );
                   })}

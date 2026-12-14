@@ -12,6 +12,7 @@ interface EnvelopeBarProps {
   allocatedAmount: Centavos;
   targetAmount: Centavos;
   currency?: string;
+  onClick?: () => void;
 }
 
 export function EnvelopeBar({
@@ -21,6 +22,7 @@ export function EnvelopeBar({
   allocatedAmount,
   targetAmount,
   currency = "PHP",
+  onClick,
 }: EnvelopeBarProps) {
   const isOverspent = allocatedAmount < 0;
   const ratio =
@@ -29,7 +31,27 @@ export function EnvelopeBar({
       : 0;
 
   return (
-    <div className="space-y-2">
+    <div
+      role={onClick ? "button" : undefined}
+      tabIndex={onClick ? 0 : undefined}
+      title={onClick ? `Click to record expense from ${name}` : undefined}
+      onClick={onClick}
+      onKeyDown={
+        onClick
+          ? (e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                onClick();
+              }
+            }
+          : undefined
+      }
+      className={`space-y-2 ${
+        onClick
+          ? "-mx-2 rounded-[var(--radius-sm)] px-2 py-1.5 transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+          : ""
+      }`}
+    >
       <div className="flex items-center justify-between gap-3 text-[13px]">
         <div className="flex items-center gap-2 min-w-0">
           <span

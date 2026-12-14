@@ -12,7 +12,11 @@ import type {
   RecurringTransaction,
   Transaction,
 } from "../types/domain";
-import { rebalanceEnvelopes, splitAmountByTargets } from "./finance";
+import {
+  getAllocatableInflow,
+  rebalanceEnvelopes,
+  splitAmountByTargets,
+} from "./finance";
 import { advanceDueDate, getTodayIsoDate } from "./export";
 
 const DB_URL = "sqlite:fold.db";
@@ -40,6 +44,41 @@ export async function getDb(): Promise<Database> {
     });
   }
   return dbPromise;
+}
+
+async function withTransaction<T>(
+  db: Database,
+  work: () => Promise<T>,
+): Promise<T> {
+  await db.execute("BEGIN IMMEDIATE;");
+  try {
+    const result = await work();
+    await db.execute("COMMIT;");
+    return result;
+  } catch (err) {
+    try {
+      await db.execute("ROLLBACK;");
+    } catch {
+      // ignore rollback error if already aborted
+    }
+    throw err;
+  }
+}
+
+async function getAccountById(accountId: string): Promise<Account | null> {
+  if (!isTauriRuntime()) {
+    return (
+      readFallback<Account>(FALLBACK_ACCOUNTS_KEY).find(
+        (a) => a.id === accountId,
+      ) ?? null
+    );
+  }
+  const db = await getDb();
+  const rows = await db.select<Account[]>(
+    "SELECT * FROM accounts WHERE id = $1 LIMIT 1",
+    [accountId],
+  );
+  return rows[0] ?? null;
 }
 
 export function createId(): string {
@@ -567,9 +606,24 @@ async function computeRouteSplit(
   if (routeMode === "unallocated") {
     return { split: {}, resolvedToCategoryId: null };
   }
+
+  // Refill maintaining reserve first; only the new spendable cash splits into envelopes
+  const account = await getAccountById(accountId);
+  const allocatableAmount = account
+    ? getAllocatableInflow(
+        account.total_balance,
+        account.maintaining_balance,
+        amount,
+      ).allocatable
+    : amount;
+
+  if (allocatableAmount <= 0) {
+    return { split: {}, resolvedToCategoryId: null };
+  }
+
   if (routeMode === "single" && targetCategoryId) {
     return {
-      split: { [targetCategoryId]: amount },
+      split: { [targetCategoryId]: allocatableAmount },
       resolvedToCategoryId: targetCategoryId,
     };
   }
@@ -578,7 +632,7 @@ async function computeRouteSplit(
     return { split: {}, resolvedToCategoryId: null };
   }
   const res = splitAmountByTargets(
-    amount,
+    allocatableAmount,
     allocs.map((a) => ({
       categoryId: a.category_id,
       targetPercent: a.target_percent,
@@ -637,36 +691,38 @@ export async function recordExpense(input: RecordExpenseInput): Promise<Transact
 
   const db = await getDb();
   const ts = nowIso();
-  await db.execute(
-    "UPDATE accounts SET total_balance = total_balance - $1, updated_at = $2 WHERE id = $3",
-    [input.amount, ts, input.accountId],
-  );
-  if (input.categoryId) {
+  await withTransaction(db, async () => {
     await db.execute(
-      `UPDATE account_allocations
-       SET allocated_amount = allocated_amount - $1, updated_at = $2
-       WHERE account_id = $3 AND category_id = $4`,
-      [input.amount, ts, input.accountId, input.categoryId],
+      "UPDATE accounts SET total_balance = total_balance - $1, updated_at = $2 WHERE id = $3",
+      [input.amount, ts, input.accountId],
     );
-  }
-  await db.execute(
-    `INSERT INTO transactions (
-      id, type, account_id, to_account_id, category_id, to_category_id, amount, note, split_json, occurred_at, created_at
-    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
-    [
-      tx.id,
-      tx.type,
-      tx.account_id,
-      tx.to_account_id,
-      tx.category_id,
-      tx.to_category_id,
-      tx.amount,
-      tx.note,
-      tx.split_json,
-      tx.occurred_at,
-      tx.created_at,
-    ],
-  );
+    if (input.categoryId) {
+      await db.execute(
+        `UPDATE account_allocations
+         SET allocated_amount = allocated_amount - $1, updated_at = $2
+         WHERE account_id = $3 AND category_id = $4`,
+        [input.amount, ts, input.accountId, input.categoryId],
+      );
+    }
+    await db.execute(
+      `INSERT INTO transactions (
+        id, type, account_id, to_account_id, category_id, to_category_id, amount, note, split_json, occurred_at, created_at
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+      [
+        tx.id,
+        tx.type,
+        tx.account_id,
+        tx.to_account_id,
+        tx.category_id,
+        tx.to_category_id,
+        tx.amount,
+        tx.note,
+        tx.split_json,
+        tx.occurred_at,
+        tx.created_at,
+      ],
+    );
+  });
   return tx;
 }
 
@@ -721,37 +777,39 @@ export async function recordIncome(input: RecordIncomeInput): Promise<Transactio
 
   const db = await getDb();
   const ts = nowIso();
-  await db.execute(
-    "UPDATE accounts SET total_balance = total_balance + $1, updated_at = $2 WHERE id = $3",
-    [input.amount, ts, input.accountId],
-  );
-  for (const [catId, delta] of Object.entries(split)) {
-    if (delta === 0) continue;
+  await withTransaction(db, async () => {
     await db.execute(
-      `UPDATE account_allocations
-       SET allocated_amount = allocated_amount + $1, updated_at = $2
-       WHERE account_id = $3 AND category_id = $4`,
-      [delta, ts, input.accountId, catId],
+      "UPDATE accounts SET total_balance = total_balance + $1, updated_at = $2 WHERE id = $3",
+      [input.amount, ts, input.accountId],
     );
-  }
-  await db.execute(
-    `INSERT INTO transactions (
-      id, type, account_id, to_account_id, category_id, to_category_id, amount, note, split_json, occurred_at, created_at
-    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
-    [
-      tx.id,
-      tx.type,
-      tx.account_id,
-      tx.to_account_id,
-      tx.category_id,
-      tx.to_category_id,
-      tx.amount,
-      tx.note,
-      tx.split_json,
-      tx.occurred_at,
-      tx.created_at,
-    ],
-  );
+    for (const [catId, delta] of Object.entries(split)) {
+      if (delta === 0) continue;
+      await db.execute(
+        `UPDATE account_allocations
+         SET allocated_amount = allocated_amount + $1, updated_at = $2
+         WHERE account_id = $3 AND category_id = $4`,
+        [delta, ts, input.accountId, catId],
+      );
+    }
+    await db.execute(
+      `INSERT INTO transactions (
+        id, type, account_id, to_account_id, category_id, to_category_id, amount, note, split_json, occurred_at, created_at
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+      [
+        tx.id,
+        tx.type,
+        tx.account_id,
+        tx.to_account_id,
+        tx.category_id,
+        tx.to_category_id,
+        tx.amount,
+        tx.note,
+        tx.split_json,
+        tx.occurred_at,
+        tx.created_at,
+      ],
+    );
+  });
   return tx;
 }
 
@@ -832,49 +890,51 @@ export async function recordTransfer(input: RecordTransferInput): Promise<Transa
 
   const db = await getDb();
   const ts = nowIso();
-  await db.execute(
-    "UPDATE accounts SET total_balance = total_balance - $1, updated_at = $2 WHERE id = $3",
-    [input.amount, ts, input.fromAccountId],
-  );
-  await db.execute(
-    "UPDATE accounts SET total_balance = total_balance + $1, updated_at = $2 WHERE id = $3",
-    [input.amount, ts, input.toAccountId],
-  );
-  if (input.fromCategoryId) {
+  await withTransaction(db, async () => {
     await db.execute(
-      `UPDATE account_allocations
-       SET allocated_amount = allocated_amount - $1, updated_at = $2
-       WHERE account_id = $3 AND category_id = $4`,
-      [input.amount, ts, input.fromAccountId, input.fromCategoryId],
+      "UPDATE accounts SET total_balance = total_balance - $1, updated_at = $2 WHERE id = $3",
+      [input.amount, ts, input.fromAccountId],
     );
-  }
-  for (const [catId, delta] of Object.entries(split)) {
-    if (delta === 0) continue;
     await db.execute(
-      `UPDATE account_allocations
-       SET allocated_amount = allocated_amount + $1, updated_at = $2
-       WHERE account_id = $3 AND category_id = $4`,
-      [delta, ts, input.toAccountId, catId],
+      "UPDATE accounts SET total_balance = total_balance + $1, updated_at = $2 WHERE id = $3",
+      [input.amount, ts, input.toAccountId],
     );
-  }
-  await db.execute(
-    `INSERT INTO transactions (
-      id, type, account_id, to_account_id, category_id, to_category_id, amount, note, split_json, occurred_at, created_at
-    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
-    [
-      tx.id,
-      tx.type,
-      tx.account_id,
-      tx.to_account_id,
-      tx.category_id,
-      tx.to_category_id,
-      tx.amount,
-      tx.note,
-      tx.split_json,
-      tx.occurred_at,
-      tx.created_at,
-    ],
-  );
+    if (input.fromCategoryId) {
+      await db.execute(
+        `UPDATE account_allocations
+         SET allocated_amount = allocated_amount - $1, updated_at = $2
+         WHERE account_id = $3 AND category_id = $4`,
+        [input.amount, ts, input.fromAccountId, input.fromCategoryId],
+      );
+    }
+    for (const [catId, delta] of Object.entries(split)) {
+      if (delta === 0) continue;
+      await db.execute(
+        `UPDATE account_allocations
+         SET allocated_amount = allocated_amount + $1, updated_at = $2
+         WHERE account_id = $3 AND category_id = $4`,
+        [delta, ts, input.toAccountId, catId],
+      );
+    }
+    await db.execute(
+      `INSERT INTO transactions (
+        id, type, account_id, to_account_id, category_id, to_category_id, amount, note, split_json, occurred_at, created_at
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+      [
+        tx.id,
+        tx.type,
+        tx.account_id,
+        tx.to_account_id,
+        tx.category_id,
+        tx.to_category_id,
+        tx.amount,
+        tx.note,
+        tx.split_json,
+        tx.occurred_at,
+        tx.created_at,
+      ],
+    );
+  });
   return tx;
 }
 
@@ -999,66 +1059,68 @@ export async function deleteTransactionWithRollback(
 
   const db = await getDb();
   const ts = nowIso();
-  if (tx.type === "expense") {
-    await db.execute(
-      "UPDATE accounts SET total_balance = total_balance + $1, updated_at = $2 WHERE id = $3",
-      [tx.amount, ts, tx.account_id],
-    );
-    if (tx.category_id) {
+  await withTransaction(db, async () => {
+    if (tx.type === "expense") {
       await db.execute(
-        `UPDATE account_allocations
-         SET allocated_amount = allocated_amount + $1, updated_at = $2
-         WHERE account_id = $3 AND category_id = $4`,
-        [tx.amount, ts, tx.account_id, tx.category_id],
+        "UPDATE accounts SET total_balance = total_balance + $1, updated_at = $2 WHERE id = $3",
+        [tx.amount, ts, tx.account_id],
       );
-    }
-  } else if (tx.type === "income") {
-    await db.execute(
-      "UPDATE accounts SET total_balance = total_balance - $1, updated_at = $2 WHERE id = $3",
-      [tx.amount, ts, tx.account_id],
-    );
-    for (const [catId, delta] of Object.entries(parsedSplit)) {
-      if (delta === 0) continue;
-      await db.execute(
-        `UPDATE account_allocations
-         SET allocated_amount = allocated_amount - $1, updated_at = $2
-         WHERE account_id = $3 AND category_id = $4`,
-        [delta, ts, tx.account_id, catId],
-      );
-    }
-  } else if (tx.type === "transfer") {
-    await db.execute(
-      "UPDATE accounts SET total_balance = total_balance + $1, updated_at = $2 WHERE id = $3",
-      [tx.amount, ts, tx.account_id],
-    );
-    if (tx.to_account_id) {
+      if (tx.category_id) {
+        await db.execute(
+          `UPDATE account_allocations
+           SET allocated_amount = allocated_amount + $1, updated_at = $2
+           WHERE account_id = $3 AND category_id = $4`,
+          [tx.amount, ts, tx.account_id, tx.category_id],
+        );
+      }
+    } else if (tx.type === "income") {
       await db.execute(
         "UPDATE accounts SET total_balance = total_balance - $1, updated_at = $2 WHERE id = $3",
-        [tx.amount, ts, tx.to_account_id],
+        [tx.amount, ts, tx.account_id],
       );
-    }
-    if (tx.category_id) {
-      await db.execute(
-        `UPDATE account_allocations
-         SET allocated_amount = allocated_amount + $1, updated_at = $2
-         WHERE account_id = $3 AND category_id = $4`,
-        [tx.amount, ts, tx.account_id, tx.category_id],
-      );
-    }
-    if (tx.to_account_id) {
       for (const [catId, delta] of Object.entries(parsedSplit)) {
         if (delta === 0) continue;
         await db.execute(
           `UPDATE account_allocations
            SET allocated_amount = allocated_amount - $1, updated_at = $2
            WHERE account_id = $3 AND category_id = $4`,
-          [delta, ts, tx.to_account_id, catId],
+          [delta, ts, tx.account_id, catId],
         );
       }
+    } else if (tx.type === "transfer") {
+      await db.execute(
+        "UPDATE accounts SET total_balance = total_balance + $1, updated_at = $2 WHERE id = $3",
+        [tx.amount, ts, tx.account_id],
+      );
+      if (tx.to_account_id) {
+        await db.execute(
+          "UPDATE accounts SET total_balance = total_balance - $1, updated_at = $2 WHERE id = $3",
+          [tx.amount, ts, tx.to_account_id],
+        );
+      }
+      if (tx.category_id) {
+        await db.execute(
+          `UPDATE account_allocations
+           SET allocated_amount = allocated_amount + $1, updated_at = $2
+           WHERE account_id = $3 AND category_id = $4`,
+          [tx.amount, ts, tx.account_id, tx.category_id],
+        );
+      }
+      if (tx.to_account_id) {
+        for (const [catId, delta] of Object.entries(parsedSplit)) {
+          if (delta === 0) continue;
+          await db.execute(
+            `UPDATE account_allocations
+             SET allocated_amount = allocated_amount - $1, updated_at = $2
+             WHERE account_id = $3 AND category_id = $4`,
+            [delta, ts, tx.to_account_id, catId],
+          );
+        }
+      }
     }
-  }
 
-  await db.execute("DELETE FROM transactions WHERE id = $1", [tx.id]);
+    await db.execute("DELETE FROM transactions WHERE id = $1", [tx.id]);
+  });
 }
 
 export async function getSettings(): Promise<AppSettings> {

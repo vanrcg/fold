@@ -152,6 +152,7 @@ export function AppShell({
             <Button
               variant="secondary"
               size="sm"
+              title="Transfer funds (T)"
               leftIcon={<ArrowLeftRight className="h-3.5 w-3.5 text-[var(--fin-transfer)]" />}
               onClick={() => onQuickAction?.("transfer")}
             >
@@ -160,6 +161,7 @@ export function AppShell({
             <Button
               variant="secondary"
               size="sm"
+              title="Record income (I)"
               leftIcon={<Plus className="h-3.5 w-3.5 text-[var(--fin-income)]" />}
               onClick={() => onQuickAction?.("income")}
             >
@@ -168,6 +170,7 @@ export function AppShell({
             <Button
               variant="primary"
               size="sm"
+              title="Record expense (E)"
               leftIcon={<Plus className="h-3.5 w-3.5" />}
               onClick={() => onQuickAction?.("expense")}
             >

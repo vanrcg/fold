@@ -5,6 +5,8 @@ import {
   checkMaintainingBalance,
   formatMoney,
   fromCentavos,
+  getAllocatableInflow,
+  getCurrencySymbol,
   getSpendableBalance,
   rebalanceEnvelopes,
   splitAmountByTargets,
@@ -118,5 +120,32 @@ describe("allocation validation & dynamic splitting", () => {
       newAllocated: -20000,
       overspentBy: 20000,
     });
+  });
+
+  it("refills maintaining reserve before auto-splitting inflow into envelopes", () => {
+    // Card has 1,500 total vs 2,000 maintaining (500 deficit); deposit 1,000 -> 500 refill, 500 allocatable
+    expect(getAllocatableInflow(150000, 200000, 100000)).toEqual({
+      reserveTopUp: 50000,
+      allocatable: 50000,
+    });
+
+    // Deposit smaller than deficit -> 100% goes to reserve, 0 allocatable
+    expect(getAllocatableInflow(150000, 200000, 30000)).toEqual({
+      reserveTopUp: 30000,
+      allocatable: 0,
+    });
+
+    // Already above maintaining -> 0 reserve top-up, 100% allocatable
+    expect(getAllocatableInflow(250000, 200000, 100000)).toEqual({
+      reserveTopUp: 0,
+      allocatable: 100000,
+    });
+  });
+
+  it("resolves dynamic currency symbols cleanly", () => {
+    expect(getCurrencySymbol("PHP")).toBe("₱");
+    expect(getCurrencySymbol("USD")).toBe("$");
+    expect(getCurrencySymbol("EUR")).toBe("€");
+    expect(getCurrencySymbol("JPY")).toBe("¥");
   });
 });
