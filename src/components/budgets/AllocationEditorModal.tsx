@@ -1,8 +1,14 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { motion } from "motion/react";
 import { Plus, Trash2 } from "lucide-react";
-import type { Account, AccountAllocation, Category } from "../../types/domain";
+import type {
+  Account,
+  AccountAllocation,
+  Category,
+  Centavos,
+} from "../../types/domain";
 import {
+  deriveCappedTargetPercent,
   formatMoney,
   fromCentavos,
   getCurrencySymbol,
@@ -30,6 +36,21 @@ export const CATEGORY_COLOR_SWATCHES = [
 
 type InputMode = "percent" | "amount";
 
+interface RowState {
+  categoryId: string;
+  targetPercent: number;
+  exactAmount: Centavos;
+  amountText: string;
+  amountEdited: boolean;
+}
+
+function formatAmountInput(centavos: Centavos): string {
+  if (centavos <= 0) return "0";
+  return centavos % 100 === 0
+    ? String(centavos / 100)
+    : fromCentavos(centavos).toFixed(2);
+}
+
 interface AllocationEditorModalProps {
   open: boolean;
   onClose: () => void;
@@ -55,9 +76,10 @@ export function AllocationEditorModal({
   onCreateCategory,
   onSave,
 }: AllocationEditorModalProps) {
-  const [rows, setRows] = useState<{ categoryId: string; targetPercent: number }[]>([]);
+  const [rows, setRows] = useState<RowState[]>([]);
   const [inputMode, setInputMode] = useState<InputMode>("percent");
   const [applyToBalances, setApplyToBalances] = useState(true);
+  const userToggledApplyRef = useRef(false);
 
   const [newCatName, setNewCatName] = useState("");
   const [newCatColor, setNewCatColor] = useState(CATEGORY_COLOR_SWATCHES[0]);
@@ -77,14 +99,34 @@ export function AllocationEditorModal({
 
   useEffect(() => {
     if (!open || !account) return;
+    const initialSplit = isFirstSetup
+      ? rebalanceEnvelopes(
+          account.total_balance,
+          account.maintaining_balance,
+          existingAllocations.map((a) => ({
+            categoryId: a.category_id,
+            targetPercent: a.target_percent,
+          })),
+        )
+      : null;
+
     setRows(
-      existingAllocations.map((a) => ({
-        categoryId: a.category_id,
-        targetPercent: a.target_percent,
-      })),
+      existingAllocations.map((a) => {
+        const initialAmount = isFirstSetup
+          ? (initialSplit?.allocations[a.category_id] ?? 0)
+          : Math.max(0, a.allocated_amount);
+        return {
+          categoryId: a.category_id,
+          targetPercent: a.target_percent,
+          exactAmount: initialAmount,
+          amountText: formatAmountInput(initialAmount),
+          amountEdited: false,
+        };
+      }),
     );
     setInputMode("percent");
     setApplyToBalances(isFirstSetup);
+    userToggledApplyRef.current = false;
     setNewCatName("");
     setNewCatColor(
       CATEGORY_COLOR_SWATCHES[categories.length % CATEGORY_COLOR_SWATCHES.length],
@@ -94,6 +136,15 @@ export function AllocationEditorModal({
   }, [open, account, existingAllocations, isFirstSetup, categories.length]);
 
   const validation = useMemo(() => validateAllocationPercents(rows), [rows]);
+
+  const totalExactAmount = useMemo(
+    () => rows.reduce((sum, r) => sum + r.exactAmount, 0),
+    [rows],
+  );
+  const unallocatedAmount = spendable - totalExactAmount;
+  const amountValid = totalExactAmount <= spendable;
+  const isFormValid =
+    inputMode === "amount" ? amountValid && validation.valid : validation.valid;
 
   const previewSplit = useMemo(() => {
     if (!account || !validation.valid) return null;
@@ -107,31 +158,134 @@ export function AllocationEditorModal({
   const assignedIds = new Set(rows.map((r) => r.categoryId));
   const unassignedCategories = categories.filter((c) => !assignedIds.has(c.id));
 
+  const autoCheckApply = () => {
+    if (!userToggledApplyRef.current) {
+      setApplyToBalances(true);
+    }
+  };
+
   const handleAddRow = (categoryId: string) => {
-    const remaining = Math.max(0, Math.floor(validation.unallocatedPercent));
-    const suggested = remaining > 0 ? Math.min(20, remaining) : 0;
-    setRows((prev) => [...prev, { categoryId, targetPercent: suggested }]);
+    const remainingPct = Math.max(0, Math.floor(validation.unallocatedPercent));
+    const suggestedPct = remainingPct > 0 ? Math.min(20, remainingPct) : 0;
+
+    if (inputMode === "amount") {
+      const remainingAmt = Math.max(0, spendable - totalExactAmount);
+      const suggestedAmt = Math.min(
+        remainingAmt,
+        Math.round((spendable * suggestedPct) / 100),
+      );
+      const derivedPct = deriveCappedTargetPercent(
+        suggestedAmt,
+        spendable,
+        validation.totalPercent,
+      );
+      setRows((prev) => [
+        ...prev,
+        {
+          categoryId,
+          targetPercent: derivedPct,
+          exactAmount: suggestedAmt,
+          amountText: formatAmountInput(suggestedAmt),
+          amountEdited: true,
+        },
+      ]);
+      autoCheckApply();
+      return;
+    }
+
+    const suggestedAmt = Math.round((spendable * suggestedPct) / 100);
+    setRows((prev) => [
+      ...prev,
+      {
+        categoryId,
+        targetPercent: suggestedPct,
+        exactAmount: suggestedAmt,
+        amountText: formatAmountInput(suggestedAmt),
+        amountEdited: false,
+      },
+    ]);
   };
 
   const handlePercentChange = (categoryId: string, nextVal: number) => {
     const clamped = Number.isFinite(nextVal)
       ? Math.max(0, Math.min(100, Number(nextVal.toFixed(2))))
       : 0;
+    const derivedAmt = Math.round((spendable * clamped) / 100);
     setRows((prev) =>
       prev.map((r) =>
-        r.categoryId === categoryId ? { ...r, targetPercent: clamped } : r,
+        r.categoryId === categoryId
+          ? {
+              ...r,
+              targetPercent: clamped,
+              exactAmount: derivedAmt,
+              amountText: formatAmountInput(derivedAmt),
+              amountEdited: false,
+            }
+          : r,
       ),
     );
   };
 
   const handleExactAmountChange = (categoryId: string, rawMajor: string) => {
     if (spendable <= 0) return;
-    const cleaned = rawMajor.replace(/,/g, "").trim();
-    const num = cleaned ? Number(cleaned) : 0;
-    if (!Number.isFinite(num) || num < 0) return;
-    const centavos = toCentavos(num);
-    const pct = Math.min(100, Number(((centavos / spendable) * 100).toFixed(2)));
-    handlePercentChange(categoryId, pct);
+    const stripped = rawMajor.replace(/,/g, "");
+    if (stripped !== "" && !/^\d*\.?\d{0,2}$/.test(stripped)) return;
+
+    const parsed = stripped === "" || stripped === "." ? 0 : Number(stripped);
+    if (!Number.isFinite(parsed) || parsed < 0) return;
+    const centavos = toCentavos(parsed);
+
+    setRows((prev) => {
+      const otherPercentsSum = prev.reduce(
+        (sum, r) => (r.categoryId === categoryId ? sum : sum + r.targetPercent),
+        0,
+      );
+      const nextPercent = deriveCappedTargetPercent(
+        centavos,
+        spendable,
+        otherPercentsSum,
+      );
+      return prev.map((r) =>
+        r.categoryId === categoryId
+          ? {
+              ...r,
+              amountText: rawMajor,
+              exactAmount: centavos,
+              amountEdited: true,
+              targetPercent: nextPercent,
+            }
+          : r,
+      );
+    });
+    autoCheckApply();
+  };
+
+  const handleAmountSliderChange = (categoryId: string, nextMajor: number) => {
+    if (spendable <= 0 || !Number.isFinite(nextMajor)) return;
+    const centavos = Math.max(0, Math.min(spendable, toCentavos(nextMajor)));
+    setRows((prev) => {
+      const otherPercentsSum = prev.reduce(
+        (sum, r) => (r.categoryId === categoryId ? sum : sum + r.targetPercent),
+        0,
+      );
+      const nextPercent = deriveCappedTargetPercent(
+        centavos,
+        spendable,
+        otherPercentsSum,
+      );
+      return prev.map((r) =>
+        r.categoryId === categoryId
+          ? {
+              ...r,
+              amountText: formatAmountInput(centavos),
+              exactAmount: centavos,
+              amountEdited: true,
+              targetPercent: nextPercent,
+            }
+          : r,
+      );
+    });
+    autoCheckApply();
   };
 
   const handleRemoveRow = (categoryId: string) => {
@@ -145,12 +299,45 @@ export function AllocationEditorModal({
     setCreatingCat(true);
     try {
       const created = await onCreateCategory(trimmed, newCatColor);
-      const remaining = Math.max(0, Math.floor(validation.unallocatedPercent));
-      const suggested = remaining > 0 ? Math.min(25, remaining) : 0;
-      setRows((prev) => [
-        ...prev,
-        { categoryId: created.id, targetPercent: suggested },
-      ]);
+      const remainingPct = Math.max(0, Math.floor(validation.unallocatedPercent));
+      const suggestedPct = remainingPct > 0 ? Math.min(25, remainingPct) : 0;
+
+      if (inputMode === "amount") {
+        const remainingAmt = Math.max(0, spendable - totalExactAmount);
+        const suggestedAmt = Math.min(
+          remainingAmt,
+          Math.round((spendable * suggestedPct) / 100),
+        );
+        const derivedPct = deriveCappedTargetPercent(
+          suggestedAmt,
+          spendable,
+          validation.totalPercent,
+        );
+        setRows((prev) => [
+          ...prev,
+          {
+            categoryId: created.id,
+            targetPercent: derivedPct,
+            exactAmount: suggestedAmt,
+            amountText: formatAmountInput(suggestedAmt),
+            amountEdited: true,
+          },
+        ]);
+        autoCheckApply();
+      } else {
+        const suggestedAmt = Math.round((spendable * suggestedPct) / 100);
+        setRows((prev) => [
+          ...prev,
+          {
+            categoryId: created.id,
+            targetPercent: suggestedPct,
+            exactAmount: suggestedAmt,
+            amountText: formatAmountInput(suggestedAmt),
+            amountEdited: false,
+          },
+        ]);
+      }
+
       setNewCatName("");
       setNewCatColor(
         CATEGORY_COLOR_SWATCHES[
@@ -167,6 +354,10 @@ export function AllocationEditorModal({
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (!account) return;
+    if (inputMode === "amount" && !amountValid) {
+      setError("Total allocated amount cannot exceed spendable balance.");
+      return;
+    }
     if (!validation.valid) {
       setError(validation.error ?? "Total allocation cannot exceed 100%.");
       return;
@@ -174,7 +365,29 @@ export function AllocationEditorModal({
     setError(null);
     setSaving(true);
     try {
-      await onSave(account, rows, applyToBalances);
+      const useExactAmounts =
+        inputMode === "amount" || rows.some((r) => r.amountEdited);
+      const existingByCat = new Map(
+        existingAllocations.map((a) => [a.category_id, a]),
+      );
+
+      const drafts: AllocationDraft[] = rows.map((r) => {
+        if (!useExactAmounts) {
+          return { categoryId: r.categoryId, targetPercent: r.targetPercent };
+        }
+        const existing = existingByCat.get(r.categoryId);
+        const exactAmount =
+          r.amountEdited || isFirstSetup || !existing
+            ? r.exactAmount
+            : existing.allocated_amount;
+        return {
+          categoryId: r.categoryId,
+          targetPercent: r.targetPercent,
+          exactAmount,
+        };
+      });
+
+      await onSave(account, drafts, applyToBalances);
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not save allocations.");
@@ -201,7 +414,7 @@ export function AllocationEditorModal({
             size="sm"
             type="submit"
             form="allocation-editor-form"
-            disabled={saving || !validation.valid}
+            disabled={saving || !isFormValid}
           >
             {saving ? "Saving..." : "Save allocations"}
           </Button>
@@ -217,20 +430,41 @@ export function AllocationEditorModal({
         <div className="rounded-[var(--radius-md)] bg-[var(--bg-subtle)] p-3.5 space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
             <div className="flex items-center gap-2 font-money">
-              <span
-                className={`font-semibold ${
-                  validation.valid
-                    ? "text-[var(--fg-primary)]"
-                    : "text-[var(--fin-expense)]"
-                }`}
-              >
-                {Number(validation.totalPercent.toFixed(2))}%
-              </span>
-              <Badge tone={validation.valid ? "neutral" : "expense"}>
-                {validation.valid
-                  ? `${Number(validation.unallocatedPercent.toFixed(2))}% unallocated`
-                  : "Over 100%"}
-              </Badge>
+              {inputMode === "percent" ? (
+                <>
+                  <span
+                    className={`font-semibold ${
+                      validation.valid
+                        ? "text-[var(--fg-primary)]"
+                        : "text-[var(--fin-expense)]"
+                    }`}
+                  >
+                    {Number(validation.totalPercent.toFixed(2))}%
+                  </span>
+                  <Badge tone={validation.valid ? "neutral" : "expense"}>
+                    {validation.valid
+                      ? `${Number(validation.unallocatedPercent.toFixed(2))}% unallocated`
+                      : "Over 100%"}
+                  </Badge>
+                </>
+              ) : (
+                <>
+                  <span
+                    className={`font-semibold ${
+                      amountValid
+                        ? "text-[var(--fg-primary)]"
+                        : "text-[var(--fin-expense)]"
+                    }`}
+                  >
+                    {formatMoney(totalExactAmount, currency)}
+                  </span>
+                  <Badge tone={amountValid ? "neutral" : "expense"}>
+                    {amountValid
+                      ? `${formatMoney(unallocatedAmount, currency)} unallocated`
+                      : `Over by ${formatMoney(-unallocatedAmount, currency)}`}
+                  </Badge>
+                </>
+              )}
             </div>
 
             <div className="inline-flex rounded-full bg-[var(--bg-surface)] p-0.5 text-[11px]">
@@ -273,8 +507,14 @@ export function AllocationEditorModal({
             <div
               className="h-full rounded-full transition-all duration-300 ease-smooth"
               style={{
-                width: `${Math.min(100, validation.totalPercent)}%`,
-                backgroundColor: validation.valid
+                width: `${
+                  inputMode === "percent"
+                    ? Math.min(100, validation.totalPercent)
+                    : spendable > 0
+                      ? Math.min(100, (totalExactAmount / spendable) * 100)
+                      : 0
+                }%`,
+                backgroundColor: isFormValid
                   ? "var(--accent)"
                   : "var(--fin-expense)",
               }}
@@ -347,13 +587,23 @@ export function AllocationEditorModal({
                               {currencySymbol}
                             </span>
                             <input
-                              type="number"
-                              min={0}
-                              max={fromCentavos(spendable)}
-                              step="any"
-                              value={fromCentavos(previewAmt)}
+                              type="text"
+                              inputMode="decimal"
+                              value={row.amountText}
                               onChange={(e) =>
                                 handleExactAmountChange(cat.id, e.target.value)
+                              }
+                              onBlur={() =>
+                                setRows((prev) =>
+                                  prev.map((r) =>
+                                    r.categoryId === cat.id
+                                      ? {
+                                          ...r,
+                                          amountText: formatAmountInput(r.exactAmount),
+                                        }
+                                      : r,
+                                  ),
+                                )
                               }
                               aria-label={`${cat.name} exact amount`}
                               className="h-7 w-24 rounded-[var(--radius-sm)] bg-[var(--bg-subtle)] pl-6 pr-2 text-right font-money text-xs text-[var(--fg-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]/40"
@@ -373,18 +623,36 @@ export function AllocationEditorModal({
                     </div>
                   </div>
 
-                  <input
-                    type="range"
-                    min={0}
-                    max={100}
-                    step={1}
-                    value={row.targetPercent}
-                    onChange={(e) =>
-                      handlePercentChange(cat.id, Number(e.target.value))
-                    }
-                    style={{ accentColor: cat.color }}
-                    className="h-1.5 w-full cursor-pointer"
-                  />
+                  {inputMode === "percent" ? (
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      step={1}
+                      value={row.targetPercent}
+                      onChange={(e) =>
+                        handlePercentChange(cat.id, Number(e.target.value))
+                      }
+                      style={{ accentColor: cat.color }}
+                      className="h-1.5 w-full cursor-pointer"
+                    />
+                  ) : (
+                    <input
+                      type="range"
+                      min={0}
+                      max={fromCentavos(spendable)}
+                      step={1}
+                      value={Math.min(
+                        fromCentavos(spendable),
+                        fromCentavos(row.exactAmount),
+                      )}
+                      onChange={(e) =>
+                        handleAmountSliderChange(cat.id, Number(e.target.value))
+                      }
+                      style={{ accentColor: cat.color }}
+                      className="h-1.5 w-full cursor-pointer"
+                    />
+                  )}
                 </div>
               );
             })}
@@ -469,7 +737,10 @@ export function AllocationEditorModal({
           <input
             type="checkbox"
             checked={applyToBalances}
-            onChange={(e) => setApplyToBalances(e.target.checked)}
+            onChange={(e) => {
+              userToggledApplyRef.current = true;
+              setApplyToBalances(e.target.checked);
+            }}
             className="mt-0.5 h-4 w-4 rounded accent-[var(--accent)] cursor-pointer"
           />
           <span className="text-[var(--fg-secondary)] leading-relaxed">

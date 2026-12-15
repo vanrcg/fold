@@ -418,12 +418,14 @@ export async function listAllocationsByAccount(
 export interface AllocationDraft {
   categoryId: string;
   targetPercent: number;
+  /** Optional exact envelope balance in centavos (used when saving from Amount mode). */
+  exactAmount?: Centavos;
 }
 
 /**
  * Replaces an account's target allocations.
- * - If `applyToBalances` is true, recalculates every envelope's `allocated_amount`
- *   from the account's current spendable balance.
+ * - If `applyToBalances` is true, persists `exactAmount` when provided, otherwise
+ *   recalculates `allocated_amount` from the account's current spendable balance.
  * - If `applyToBalances` is false, preserves existing `allocated_amount` for kept categories
  *   and initializes newly added categories to `0`.
  */
@@ -432,8 +434,12 @@ export async function saveAccountAllocations(
   drafts: AllocationDraft[],
   applyToBalances: boolean,
 ): Promise<void> {
-  const activeDrafts = drafts.filter((d) => d.targetPercent > 0);
-  const split = applyToBalances
+  const activeDrafts = drafts.filter(
+    (d) => d.targetPercent > 0 || (d.exactAmount ?? 0) > 0,
+  );
+  const needsPercentSplit =
+    applyToBalances && activeDrafts.some((d) => d.exactAmount === undefined);
+  const split = needsPercentSplit
     ? rebalanceEnvelopes(
         account.total_balance,
         account.maintaining_balance,
@@ -452,14 +458,15 @@ export async function saveAccountAllocations(
     const others = all.filter((a) => a.account_id !== account.id);
     const nextRows: AccountAllocation[] = activeDrafts.map((d) => {
       const prev = existingMap.get(d.categoryId);
+      const nextAmount = applyToBalances
+        ? (d.exactAmount ?? split?.allocations[d.categoryId] ?? 0)
+        : (prev?.allocated_amount ?? 0);
       return {
         id: prev?.id ?? createId(),
         account_id: account.id,
         category_id: d.categoryId,
         target_percent: d.targetPercent,
-        allocated_amount: applyToBalances
-          ? (split?.allocations[d.categoryId] ?? 0)
-          : (prev?.allocated_amount ?? 0),
+        allocated_amount: nextAmount,
         updated_at: updatedAt,
       };
     });
@@ -483,7 +490,7 @@ export async function saveAccountAllocations(
   for (const d of activeDrafts) {
     const prev = existingMap.get(d.categoryId);
     const nextAmount = applyToBalances
-      ? (split?.allocations[d.categoryId] ?? 0)
+      ? (d.exactAmount ?? split?.allocations[d.categoryId] ?? 0)
       : (prev?.allocated_amount ?? 0);
 
     if (prev) {

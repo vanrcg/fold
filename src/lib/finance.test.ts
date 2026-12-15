@@ -3,6 +3,7 @@ import {
   applyDepositToEnvelopes,
   applyExpenseToEnvelope,
   checkMaintainingBalance,
+  deriveCappedTargetPercent,
   formatMoney,
   fromCentavos,
   getAllocatableInflow,
@@ -147,5 +148,20 @@ describe("allocation validation & dynamic splitting", () => {
     expect(getCurrencySymbol("USD")).toBe("$");
     expect(getCurrencySymbol("EUR")).toBe("€");
     expect(getCurrencySymbol("JPY")).toBe("¥");
+  });
+
+  it("derives target percent from exact amount and caps to remaining headroom", () => {
+    // 3,500 of 10,000 with 40% used by others -> 35% (fits in 60% headroom)
+    expect(deriveCappedTargetPercent(350000, 1000000, 40)).toBe(35);
+
+    // 6,000 of 10,000 with 50% kept by unedited row -> capped to 50% headroom
+    expect(deriveCappedTargetPercent(600000, 1000000, 50)).toBe(50);
+
+    // 3,333.33 of 10,000 -> 33.33%
+    expect(deriveCappedTargetPercent(333333, 1000000, 0)).toBe(33.33);
+
+    // Zero spendable or zero amount -> 0%
+    expect(deriveCappedTargetPercent(50000, 0, 0)).toBe(0);
+    expect(deriveCappedTargetPercent(0, 1000000, 20)).toBe(0);
   });
 });

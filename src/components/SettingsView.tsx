@@ -479,7 +479,7 @@ export function SettingsView({
                 <h3 className="text-sm font-semibold tracking-[-0.02em] text-[var(--fg-primary)]">
                   Fold
                 </h3>
-                <Badge tone="neutral">v1.0.1</Badge>
+                <Badge tone="neutral">v1.0.2</Badge>
                 <Badge tone="neutral">MIT License</Badge>
               </div>
               <p className="text-xs text-[var(--fg-muted)]">

@@ -248,3 +248,19 @@ export function applyExpenseToEnvelope(
     overspentBy: Math.max(0, -newAllocated),
   };
 }
+
+/**
+ * Derives a 2-decimal target percentage from an exact amount, capped to the
+ * remaining % headroom (100% - otherPercentsSum) so saving exact amounts is
+ * never blocked by unedited rows keeping higher target percentages.
+ */
+export function deriveCappedTargetPercent(
+  amountCentavos: Centavos,
+  spendableCentavos: Centavos,
+  otherPercentsSum: number,
+): number {
+  if (spendableCentavos <= 0 || amountCentavos <= 0) return 0;
+  const headroom = Math.max(0, Number((100 - Math.max(0, otherPercentsSum)).toFixed(2)));
+  const raw = Number(((amountCentavos / spendableCentavos) * 100).toFixed(2));
+  return Math.max(0, Math.min(headroom, raw));
+}
