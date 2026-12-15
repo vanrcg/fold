@@ -1,4 +1,9 @@
 import { useEffect, useState } from "react";
+import {
+  resolveTheme,
+  subscribeSystemTheme,
+  type ResolvedTheme,
+} from "../../lib/theme";
 
 interface LaunchSplashProps {
   onDone: () => void;
@@ -6,6 +11,13 @@ interface LaunchSplashProps {
 
 export function LaunchSplash({ onDone }: LaunchSplashProps) {
   const [exiting, setExiting] = useState(false);
+  const [systemTheme, setSystemTheme] = useState<ResolvedTheme>(() =>
+    resolveTheme("system"),
+  );
+
+  useEffect(() => {
+    return subscribeSystemTheme(setSystemTheme);
+  }, []);
 
   useEffect(() => {
     const prefersReduced =
@@ -43,8 +55,13 @@ export function LaunchSplash({ onDone }: LaunchSplashProps) {
   return (
     <div
       role="presentation"
+      data-splash-theme={systemTheme}
       onClick={handleSkip}
-      className={`fixed inset-0 z-50 overflow-hidden bg-[var(--bg-canvas)] text-[var(--fg-primary)] select-none transition-all duration-500 ease-smooth cursor-pointer ${
+      style={{
+        background: "var(--splash-bg)",
+        color: "var(--splash-ink)",
+      }}
+      className={`fixed inset-0 z-50 overflow-hidden select-none transition-all duration-500 ease-smooth cursor-pointer ${
         exiting
           ? "opacity-0 scale-[1.015] pointer-events-none"
           : "opacity-100 scale-100"
@@ -59,6 +76,7 @@ export function LaunchSplash({ onDone }: LaunchSplashProps) {
           fill="none"
           xmlns="http://www.w3.org/2000/svg"
           aria-label="Fold"
+          style={{ filter: "var(--splash-crest-shadow)" }}
         >
           {/* 2. Back origami flap rises after main body unfolds */}
           <path
@@ -78,7 +96,7 @@ export function LaunchSplash({ onDone }: LaunchSplashProps) {
           <path
             className="anim-fold-crease"
             d="M4.5 14.2L15.4 27H7.9C6 27 4.5 25.5 4.5 23.6V14.2Z"
-            fill="var(--bg-canvas)"
+            fill="var(--splash-cutout)"
           />
 
           {/* 4. Clasp tab slides in and locks */}
@@ -94,7 +112,7 @@ export function LaunchSplash({ onDone }: LaunchSplashProps) {
             cx="21.2"
             cy="18.5"
             r="1.15"
-            fill="var(--bg-canvas)"
+            fill="var(--splash-cutout)"
           />
         </svg>
       </div>
@@ -161,7 +179,10 @@ export function LaunchSplash({ onDone }: LaunchSplashProps) {
           </text>
         </svg>
 
-        <p className="anim-fold-tagline mt-1 pl-1 text-sm sm:text-base font-normal text-[var(--fg-secondary)]">
+        <p
+          style={{ color: "var(--splash-tagline)" }}
+          className="anim-fold-tagline mt-1 pl-1 text-sm sm:text-base font-normal"
+        >
           Your money, neatly folded.
         </p>
       </div>

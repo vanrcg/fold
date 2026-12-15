@@ -9,6 +9,7 @@ import {
   Wallet,
 } from "lucide-react";
 import type { Account, AccountAllocation, Category } from "../types/domain";
+import { getErrorMessage } from "../lib/db";
 import {
   formatMoney,
   getSpendableBalance,
@@ -60,7 +61,7 @@ export function BudgetsView({
         ],
       );
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not create category.");
+      setError(getErrorMessage(err, "Could not create category."));
     } finally {
       setCreating(false);
     }

@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { motion } from "motion/react";
 import type { Account, AccountType, CardNetwork } from "../../types/domain";
+import { getErrorMessage } from "../../lib/db";
 import { fromCentavos, getCurrencySymbol, toCentavos } from "../../lib/finance";
 import { SPRING_CRISP } from "../../lib/motion";
 import { Button } from "../ui/Button";
@@ -125,7 +126,7 @@ export function AccountFormModal({
       });
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not save account.");
+      setError(getErrorMessage(err, "Could not save account."));
     } finally {
       setSubmitting(false);
     }

@@ -18,7 +18,7 @@ import type {
   Transaction,
 } from "../types/domain";
 import type { ThemeMode } from "../lib/theme";
-import type { CreateRecurringInput } from "../lib/db";
+import { getErrorMessage, type CreateRecurringInput } from "../lib/db";
 import { formatMoney, getCurrencySymbol, toCentavos } from "../lib/finance";
 import {
   buildTransactionsCsv,
@@ -125,7 +125,7 @@ export function SettingsView({
       setRecName("");
       setRecAmount("");
     } catch (err) {
-      setRecError(err instanceof Error ? err.message : "Could not save item.");
+      setRecError(getErrorMessage(err, "Could not save item."));
     } finally {
       setRecSaving(false);
     }
@@ -162,7 +162,7 @@ export function SettingsView({
       setBackupNotice(null);
     } catch (err) {
       setBackupNotice(
-        err instanceof Error ? err.message : "Could not read backup file.",
+        getErrorMessage(err, "Could not read backup file."),
       );
     }
   };
@@ -479,7 +479,7 @@ export function SettingsView({
                 <h3 className="text-sm font-semibold tracking-[-0.02em] text-[var(--fg-primary)]">
                   Fold
                 </h3>
-                <Badge tone="neutral">v1.0.2</Badge>
+                <Badge tone="neutral">v1.0.3</Badge>
                 <Badge tone="neutral">MIT License</Badge>
               </div>
               <p className="text-xs text-[var(--fg-muted)]">

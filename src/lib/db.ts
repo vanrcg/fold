@@ -40,29 +40,48 @@ export async function getDb(): Promise<Database> {
   if (!dbPromise) {
     dbPromise = Database.load(DB_URL).then(async (db) => {
       await db.execute("PRAGMA foreign_keys = ON;");
+      await db.execute("PRAGMA journal_mode = WAL;");
+      await db.execute("PRAGMA busy_timeout = 5000;");
       return db;
     });
   }
   return dbPromise;
 }
 
-async function withTransaction<T>(
-  db: Database,
-  work: () => Promise<T>,
-): Promise<T> {
-  await db.execute("BEGIN IMMEDIATE;");
+let writeQueue: Promise<void> = Promise.resolve();
+
+/**
+ * Serializes multi-step SQLite writes in-process without issuing manual
+ * BEGIN/COMMIT across tauri-plugin-sql's multi-connection SqlitePool
+ * (which otherwise causes SQLITE_BUSY / database-locked errors).
+ */
+async function withWriteLock<T>(work: () => Promise<T>): Promise<T> {
+  const previous = writeQueue;
+  let release!: () => void;
+  writeQueue = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await previous;
   try {
-    const result = await work();
-    await db.execute("COMMIT;");
-    return result;
-  } catch (err) {
-    try {
-      await db.execute("ROLLBACK;");
-    } catch {
-      // ignore rollback error if already aborted
-    }
-    throw err;
+    return await work();
+  } finally {
+    release();
   }
+}
+
+export function getErrorMessage(err: unknown, fallback: string): string {
+  if (err instanceof Error && err.message.trim()) return err.message;
+  if (typeof err === "string" && err.trim()) return err;
+  if (
+    err &&
+    typeof err === "object" &&
+    "message" in err &&
+    typeof (err as { message?: unknown }).message === "string" &&
+    (err as { message: string }).message.trim()
+  ) {
+    return (err as { message: string }).message;
+  }
+  return fallback;
 }
 
 async function getAccountById(accountId: string): Promise<Account | null> {
@@ -698,7 +717,7 @@ export async function recordExpense(input: RecordExpenseInput): Promise<Transact
 
   const db = await getDb();
   const ts = nowIso();
-  await withTransaction(db, async () => {
+  await withWriteLock(async () => {
     await db.execute(
       "UPDATE accounts SET total_balance = total_balance - $1, updated_at = $2 WHERE id = $3",
       [input.amount, ts, input.accountId],
@@ -784,7 +803,7 @@ export async function recordIncome(input: RecordIncomeInput): Promise<Transactio
 
   const db = await getDb();
   const ts = nowIso();
-  await withTransaction(db, async () => {
+  await withWriteLock(async () => {
     await db.execute(
       "UPDATE accounts SET total_balance = total_balance + $1, updated_at = $2 WHERE id = $3",
       [input.amount, ts, input.accountId],
@@ -897,7 +916,7 @@ export async function recordTransfer(input: RecordTransferInput): Promise<Transa
 
   const db = await getDb();
   const ts = nowIso();
-  await withTransaction(db, async () => {
+  await withWriteLock(async () => {
     await db.execute(
       "UPDATE accounts SET total_balance = total_balance - $1, updated_at = $2 WHERE id = $3",
       [input.amount, ts, input.fromAccountId],
@@ -1066,7 +1085,7 @@ export async function deleteTransactionWithRollback(
 
   const db = await getDb();
   const ts = nowIso();
-  await withTransaction(db, async () => {
+  await withWriteLock(async () => {
     if (tx.type === "expense") {
       await db.execute(
         "UPDATE accounts SET total_balance = total_balance + $1, updated_at = $2 WHERE id = $3",

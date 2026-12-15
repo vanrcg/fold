@@ -3,7 +3,7 @@
   "description": "Offline personal budget tracker for cards, wallets, and dynamic envelopes.",
   "license": "MIT",
   "private": true,
-  "version": "1.0.2",
+  "version": "1.0.3",
   "type": "module",
   "scripts": {
     "dev": "vite",

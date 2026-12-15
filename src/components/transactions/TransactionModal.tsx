@@ -17,11 +17,12 @@ import {
   splitAmountByTargets,
   toCentavos,
 } from "../../lib/finance";
-import type {
-  AllocationRouteMode,
-  RecordExpenseInput,
-  RecordIncomeInput,
-  RecordTransferInput,
+import {
+  getErrorMessage,
+  type AllocationRouteMode,
+  type RecordExpenseInput,
+  type RecordIncomeInput,
+  type RecordTransferInput,
 } from "../../lib/db";
 import { Button } from "../ui/Button";
 import { Input } from "../ui/Input";
@@ -250,7 +251,7 @@ export function TransactionModal({
       }
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not record transaction.");
+      setError(getErrorMessage(err, "Could not record transaction."));
     } finally {
       setSubmitting(false);
     }

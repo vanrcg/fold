@@ -150,3 +150,12 @@
   --input-focus: var(--accent);
   --sidebar-bg: #16171b;
 }
+
+/* Pre-React paint fallback so dark-mode OS never flashes white before mount */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    --bg-canvas: var(--p-graphite-950);
+    --fg-primary: var(--p-pearl-100);
+    color-scheme: dark;
+  }
+}

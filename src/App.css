@@ -65,7 +65,40 @@ textarea,
 
 /* ==========================================================================
    Fold Opening Animation — 3.4s Center Origami Unfold + Bottom-Left Echo
+   Strictly driven by OS system theme via [data-splash-theme]
    ========================================================================== */
+[data-splash-theme="light"] {
+  --splash-bg: radial-gradient(
+      68% 58% at 50% 42%,
+      rgba(255, 255, 255, 0.92) 0%,
+      rgba(244, 245, 247, 0.6) 52%,
+      rgba(232, 235, 242, 0.9) 100%
+    ),
+    var(--p-cloud-50);
+  --splash-ink: var(--p-ink-900);
+  --splash-tagline: #525866;
+  --splash-cutout: var(--p-cloud-50);
+  --splash-crest-shadow: drop-shadow(0 12px 28px rgba(28, 30, 33, 0.12));
+  --splash-flap-opacity: 0.28;
+  --splash-crease-opacity: 0.34;
+  --splash-clasp-opacity: 0.78;
+  --splash-echo1-opacity: 0.22;
+  --splash-echo2-opacity: 0.1;
+}
+
+[data-splash-theme="dark"] {
+  --splash-bg: var(--p-graphite-950);
+  --splash-ink: var(--p-pearl-100);
+  --splash-tagline: var(--p-pearl-300);
+  --splash-cutout: var(--p-graphite-950);
+  --splash-crest-shadow: none;
+  --splash-flap-opacity: 0.36;
+  --splash-crease-opacity: 0.16;
+  --splash-clasp-opacity: 0.62;
+  --splash-echo1-opacity: 0.26;
+  --splash-echo2-opacity: 0.12;
+}
+
 @keyframes fold-body-unfold {
   0% {
     opacity: 0;
@@ -83,7 +116,7 @@ textarea,
     transform: translateY(6px) rotate(-5deg);
   }
   100% {
-    opacity: 0.36;
+    opacity: var(--splash-flap-opacity, 0.36);
     transform: translateY(0) rotate(0deg);
   }
 }
@@ -93,7 +126,7 @@ textarea,
     opacity: 0;
   }
   100% {
-    opacity: 0.16;
+    opacity: var(--splash-crease-opacity, 0.16);
   }
 }
 
@@ -103,7 +136,7 @@ textarea,
     transform: translateX(6px);
   }
   100% {
-    opacity: 0.62;
+    opacity: var(--splash-clasp-opacity, 0.62);
     transform: translateX(0);
   }
 }
@@ -140,7 +173,7 @@ textarea,
     transform: translate(0, 0);
   }
   100% {
-    opacity: 0.26;
+    opacity: var(--splash-echo1-opacity, 0.26);
     transform: translate(10px, -10px);
   }
 }
@@ -151,7 +184,7 @@ textarea,
     transform: translate(0, 0);
   }
   100% {
-    opacity: 0.12;
+    opacity: var(--splash-echo2-opacity, 0.12);
     transform: translate(20px, -20px);
   }
 }

@@ -18,7 +18,7 @@ import {
   validateAllocationPercents,
 } from "../../lib/finance";
 import { SPRING_CRISP } from "../../lib/motion";
-import type { AllocationDraft } from "../../lib/db";
+import { getErrorMessage, type AllocationDraft } from "../../lib/db";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
 import { Modal } from "../ui/Modal";
@@ -345,7 +345,7 @@ export function AllocationEditorModal({
         ],
       );
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not create category.");
+      setError(getErrorMessage(err, "Could not create category."));
     } finally {
       setCreatingCat(false);
     }
@@ -390,7 +390,7 @@ export function AllocationEditorModal({
       await onSave(account, drafts, applyToBalances);
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not save allocations.");
+      setError(getErrorMessage(err, "Could not save allocations."));
     } finally {
       setSaving(false);
     }
