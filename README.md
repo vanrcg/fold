@@ -10,7 +10,7 @@
 
   <p>
     <a href="https://github.com/vanrcg/fold/releases/latest">
-      <img src="https://img.shields.io/badge/Download_for_Windows-v1.0.3_(2.4_MB)-5B7CFA?style=for-the-badge" alt="Download Fold for Windows" />
+      <img src="https://img.shields.io/badge/Download_for_Windows-v1.0.4_(2.4_MB)-5B7CFA?style=for-the-badge" alt="Download Fold for Windows" />
     </a>
   </p>
 
@@ -63,7 +63,7 @@ Most money apps ask for your bank logins, charge monthly subscriptions, or lump 
 ## Getting Started on Windows
 
 1. Visit the [**Latest Release**](https://github.com/vanrcg/fold/releases/latest) page.
-2. Download **`Fold_1.0.3_x64-setup.exe`** (`2.4 MB`).
+2. Download **`Fold_1.0.4_x64-setup.exe`** (`2.4 MB`).
 3. Double-click to install—no administrator password needed.
 
 ---

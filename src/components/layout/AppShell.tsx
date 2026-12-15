@@ -54,15 +54,16 @@ export function AppShell({
   children,
 }: AppShellProps) {
   const [collapsed, setCollapsed] = useState(false);
+  const sidebarWidth = collapsed
+    ? "var(--sidebar-collapsed)"
+    : "var(--sidebar-width)";
 
   return (
-    <div className="flex h-screen w-screen overflow-hidden bg-[var(--bg-canvas)] text-[var(--fg-primary)]">
+    <div className="min-h-screen w-full bg-[var(--bg-canvas)] text-[var(--fg-primary)]">
       {/* Gentle Left Sidebar */}
       <aside
-        style={{
-          width: collapsed ? "var(--sidebar-collapsed)" : "var(--sidebar-width)",
-        }}
-        className="flex shrink-0 flex-col border-r border-[var(--border-subtle)] bg-[var(--sidebar-bg)] backdrop-blur-md transition-[width] duration-300 ease-smooth"
+        style={{ width: sidebarWidth }}
+        className="fixed inset-y-0 left-0 z-30 flex flex-col border-r border-[var(--border-subtle)] bg-[var(--sidebar-bg)] backdrop-blur-md transition-[width] duration-300 ease-smooth"
       >
         <div className="flex h-[var(--topbar-height)] items-center justify-between px-4">
           {!collapsed && (
@@ -89,7 +90,7 @@ export function AppShell({
           </button>
         </div>
 
-        <nav className="flex-1 space-y-1 px-3 py-2">
+        <nav className="flex-1 overflow-y-auto space-y-1 px-3 py-2">
           {NAV_ITEMS.map(({ id, label, icon: Icon }) => {
             const active = activeNav === id;
             return (
@@ -142,8 +143,11 @@ export function AppShell({
       </aside>
 
       {/* Main Column */}
-      <div className="flex flex-1 flex-col min-w-0 overflow-hidden">
-        <header className="flex h-[var(--topbar-height)] shrink-0 items-center justify-between px-8">
+      <div
+        style={{ paddingLeft: sidebarWidth }}
+        className="flex min-h-screen min-w-0 flex-col transition-[padding-left] duration-300 ease-smooth"
+      >
+        <header className="sticky top-0 z-20 flex h-[var(--topbar-height)] shrink-0 items-center justify-between bg-[var(--bg-canvas)] px-8">
           <h1 className="text-base font-semibold capitalize tracking-tight text-[var(--fg-primary)]">
             {activeNav}
           </h1>
@@ -179,7 +183,7 @@ export function AppShell({
           </div>
         </header>
 
-        <main className="flex-1 overflow-y-auto px-8 pt-2 pb-10">{children}</main>
+        <main className="flex-1 px-8 pt-2 pb-10">{children}</main>
       </div>
     </div>
   );

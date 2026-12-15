@@ -420,7 +420,7 @@ export function VaultOverview({
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -6 }}
               transition={{ duration: 0.22, ease: EASE_SMOOTH }}
-              className="sticky top-0"
+              className="sticky top-[calc(var(--topbar-height)+0.5rem)]"
             >
               <Card className="space-y-6 p-7">
             {/* Header */}

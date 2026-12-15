@@ -1,6 +1,6 @@
 [package]
 name = "fold"
-version = "1.0.3"
+version = "1.0.4"
 description = "Fold — Offline personal budget tracker for cards, wallets, and dynamic envelopes."
 authors = ["Fold Contributors"]
 license = "MIT"
