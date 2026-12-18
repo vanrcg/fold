@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="black">#FF000000</color>
+    <color name="white">#FFFFFFFF</color>
+
+    <!-- Fold Light Mode Launcher Icon & Native Splash -->
+    <color name="fold_splash_bg">#FFF4F5F7</color>
+    <color name="ic_launcher_bg_start">#FFF8F9FB</color>
+    <color name="ic_launcher_bg_end">#FFECEEF2</color>
+    <color name="ic_launcher_crest_start">#FF25282E</color>
+    <color name="ic_launcher_crest_end">#FF16181C</color>
+    <color name="ic_launcher_crest_flat">#FF1C1E21</color>
+    <color name="ic_launcher_cutout">#FFFFFFFF</color>
+</resources>

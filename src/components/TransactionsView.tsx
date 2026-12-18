@@ -330,23 +330,23 @@ export function TransactionsView({
       </div>
 
       {/* Filter Bar */}
-      <Card className="p-4 space-y-3">
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="relative flex-1 min-w-[200px]">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--fg-muted)]" />
-            <input
-              type="text"
-              placeholder="Search notes, accounts, categories..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              className="h-9 w-full rounded-[var(--radius-md)] bg-[var(--bg-subtle)] pl-9 pr-3 text-xs text-[var(--fg-primary)] placeholder:text-[var(--fg-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]/35"
-            />
-          </div>
+      <Card className="p-3.5 md:p-4 space-y-2.5 md:space-y-3">
+        <div className="relative w-full">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--fg-muted)]" />
+          <input
+            type="text"
+            placeholder="Search notes, accounts, categories..."
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            className="h-9 w-full rounded-[var(--radius-md)] bg-[var(--bg-subtle)] pl-9 pr-3 text-xs text-[var(--fg-primary)] placeholder:text-[var(--fg-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]/35"
+          />
+        </div>
 
+        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5 md:flex-wrap md:overflow-visible md:gap-3">
           <select
             value={typeFilter}
             onChange={(e) => setTypeFilter(e.target.value as "all" | TransactionType)}
-            className={filterSelectClass}
+            className={`${filterSelectClass} shrink-0`}
           >
             <option value="all">All types</option>
             <option value="expense">Expenses</option>
@@ -357,7 +357,7 @@ export function TransactionsView({
           <select
             value={accountFilter}
             onChange={(e) => setAccountFilter(e.target.value)}
-            className={filterSelectClass}
+            className={`${filterSelectClass} shrink-0`}
           >
             <option value="all">All accounts</option>
             {accounts.map((acc) => (
@@ -370,7 +370,7 @@ export function TransactionsView({
           <select
             value={categoryFilter}
             onChange={(e) => setCategoryFilter(e.target.value)}
-            className={filterSelectClass}
+            className={`${filterSelectClass} shrink-0`}
           >
             <option value="all">All categories</option>
             {categories.map((cat) => (
@@ -379,10 +379,8 @@ export function TransactionsView({
               </option>
             ))}
           </select>
-        </div>
 
-        <div className="flex flex-wrap items-center gap-3">
-          <label className="flex items-center gap-2 text-xs text-[var(--fg-muted)]">
+          <label className="flex shrink-0 items-center gap-1.5 text-xs text-[var(--fg-muted)]">
             <span>From</span>
             <input
               type="date"
@@ -392,7 +390,7 @@ export function TransactionsView({
               className={filterSelectClass}
             />
           </label>
-          <label className="flex items-center gap-2 text-xs text-[var(--fg-muted)]">
+          <label className="flex shrink-0 items-center gap-1.5 text-xs text-[var(--fg-muted)]">
             <span>To</span>
             <input
               type="date"
@@ -406,10 +404,11 @@ export function TransactionsView({
             <Button
               size="sm"
               variant="ghost"
+              className="shrink-0"
               leftIcon={<X className="h-3.5 w-3.5" />}
               onClick={clearFilters}
             >
-              Clear filters
+              Clear
             </Button>
           )}
         </div>
