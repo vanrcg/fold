@@ -1,4 +1,4 @@
-import { useRef, useState, type ChangeEvent, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import {
   CalendarClock,
   CheckCircle2,
@@ -23,9 +23,9 @@ import { formatMoney, getCurrencySymbol, toCentavos } from "../lib/finance";
 import {
   buildTransactionsCsv,
   getTodayIsoDate,
-  triggerFileDownload,
   validateBackupPayload,
 } from "../lib/export";
+import { pickTextFile, saveTextFile } from "../lib/fileIo";
 import { Badge } from "./ui/Badge";
 import { Button } from "./ui/Button";
 import { Card } from "./ui/Card";
@@ -86,7 +86,6 @@ export function SettingsView({
   const [recSaving, setRecSaving] = useState(false);
 
   // Backup / Restore state
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [pendingRestore, setPendingRestore] = useState<BackupPayload | null>(null);
   const [restoring, setRestoring] = useState(false);
   const [backupNotice, setBackupNotice] = useState<string | null>(null);
@@ -132,32 +131,38 @@ export function SettingsView({
   };
 
   const handleDownloadBackup = async () => {
-    const payload = await onExportBackup();
-    triggerFileDownload(
-      `fold-backup-${getTodayIsoDate()}.json`,
-      JSON.stringify(payload, null, 2),
-      "application/json",
-    );
-    setBackupNotice("Backup exported as JSON.");
-  };
-
-  const handleDownloadCsv = () => {
-    const csv = buildTransactionsCsv(transactions, accounts, categories);
-    triggerFileDownload(
-      `fold-transactions-${getTodayIsoDate()}.csv`,
-      csv,
-      "text/csv;charset=utf-8",
-    );
-    setBackupNotice("Transactions exported as CSV.");
-  };
-
-  const handlePickRestoreFile = async (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = "";
-    if (!file) return;
     try {
-      const text = await file.text();
-      const parsed = validateBackupPayload(JSON.parse(text));
+      const payload = await onExportBackup();
+      await saveTextFile({
+        filename: `fold-backup-${getTodayIsoDate()}.json`,
+        content: JSON.stringify(payload, null, 2),
+        mimeType: "application/json",
+      });
+      setBackupNotice("Backup exported as JSON.");
+    } catch (err) {
+      setBackupNotice(getErrorMessage(err, "Could not export backup."));
+    }
+  };
+
+  const handleDownloadCsv = async () => {
+    try {
+      const csv = buildTransactionsCsv(transactions, accounts, categories);
+      await saveTextFile({
+        filename: `fold-transactions-${getTodayIsoDate()}.csv`,
+        content: csv,
+        mimeType: "text/csv;charset=utf-8",
+      });
+      setBackupNotice("Transactions exported as CSV.");
+    } catch (err) {
+      setBackupNotice(getErrorMessage(err, "Could not export CSV."));
+    }
+  };
+
+  const handlePickRestoreFile = async () => {
+    try {
+      const picked = await pickTextFile({ accept: "application/json,.json" });
+      if (!picked) return;
+      const parsed = validateBackupPayload(JSON.parse(picked.text));
       setPendingRestore(parsed);
       setBackupNotice(null);
     } catch (err) {
@@ -440,7 +445,7 @@ export function SettingsView({
             variant="secondary"
             size="sm"
             leftIcon={<Upload className="h-3.5 w-3.5" />}
-            onClick={() => fileInputRef.current?.click()}
+            onClick={handlePickRestoreFile}
           >
             Restore from JSON
           </Button>
@@ -452,13 +457,6 @@ export function SettingsView({
           >
             Export CSV
           </Button>
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="application/json,.json"
-            onChange={handlePickRestoreFile}
-            className="hidden"
-          />
         </div>
 
         {backupNotice && (

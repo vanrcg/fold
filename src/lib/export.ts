@@ -87,22 +87,6 @@ export function buildTransactionsCsv(
   return [header, ...rows].join("\n");
 }
 
-export function triggerFileDownload(
-  filename: string,
-  content: string,
-  mimeType: string,
-): void {
-  const blob = new Blob([content], { type: mimeType });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
-}
-
 const ACCOUNT_TYPES = new Set<AccountType>(["card", "wallet", "e_wallet"]);
 const CARD_NETWORKS = new Set<CardNetwork>(["visa", "mastercard", "none"]);
 const TRANSACTION_TYPES = new Set<TransactionType>([
