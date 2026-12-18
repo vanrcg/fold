@@ -5,12 +5,38 @@ import {
   type ResolvedTheme,
 } from "../../lib/theme";
 
+const SPLASH_SEEN_KEY = "fold:splash:seen:v1";
+const SPLASH_SKIP_KEY = "fold:splash:skip:v1";
+
+export function getSkipSplashPreference(): boolean {
+  try {
+    return localStorage.getItem(SPLASH_SKIP_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function setSkipSplashPreference(skip: boolean): void {
+  try {
+    localStorage.setItem(SPLASH_SKIP_KEY, skip ? "1" : "0");
+  } catch {
+    // ignore storage quota/privacy mode errors
+  }
+}
+
 interface LaunchSplashProps {
   onDone: () => void;
 }
 
 export function LaunchSplash({ onDone }: LaunchSplashProps) {
   const [exiting, setExiting] = useState(false);
+  const [isFirstLaunch] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(SPLASH_SEEN_KEY) !== "1";
+    } catch {
+      return true;
+    }
+  });
   const [systemTheme, setSystemTheme] = useState<ResolvedTheme>(() =>
     resolveTheme("system"),
   );
@@ -20,17 +46,27 @@ export function LaunchSplash({ onDone }: LaunchSplashProps) {
   }, []);
 
   useEffect(() => {
+    try {
+      localStorage.setItem(SPLASH_SEEN_KEY, "1");
+    } catch {
+      // ignore
+    }
+
     const prefersReduced =
       typeof window !== "undefined" &&
       window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
 
-    if (prefersReduced) {
+    if (prefersReduced || getSkipSplashPreference()) {
       onDone();
       return;
     }
 
-    const exitTimer = window.setTimeout(() => setExiting(true), 3150);
-    const doneTimer = window.setTimeout(() => onDone(), 3650);
+    // Full 3.4s origami animation once on first launch; fast ~800ms on repeat launches
+    const exitDelay = isFirstLaunch ? 3150 : 550;
+    const doneDelay = isFirstLaunch ? 3650 : 820;
+
+    const exitTimer = window.setTimeout(() => setExiting(true), exitDelay);
+    const doneTimer = window.setTimeout(() => onDone(), doneDelay);
 
     const handleKey = (e: KeyboardEvent) => {
       if (e.key === "Escape" || e.key === " ") {
@@ -45,7 +81,7 @@ export function LaunchSplash({ onDone }: LaunchSplashProps) {
       window.clearTimeout(doneTimer);
       window.removeEventListener("keydown", handleKey);
     };
-  }, [onDone]);
+  }, [onDone, isFirstLaunch]);
 
   const handleSkip = () => {
     setExiting(true);

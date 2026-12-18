@@ -15,7 +15,7 @@
         "title": "Fold",
         "width": 1200,
         "height": 800,
-        "minWidth": 900,
+        "minWidth": 360,
         "minHeight": 640,
         "fullscreen": false,
         "maximized": true

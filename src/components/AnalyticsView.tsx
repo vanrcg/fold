@@ -7,6 +7,7 @@ import type {
   Centavos,
   Transaction,
 } from "../types/domain";
+import { formatIsoDate } from "../lib/export";
 import { formatMoney, getSpendableBalance } from "../lib/finance";
 import { SPRING_CRISP, SPRING_SOFT } from "../lib/motion";
 import { AnimatedMoney } from "./ui/AnimatedMoney";
@@ -46,13 +47,6 @@ function getStartOfWeek(dt: Date): Date {
   return copy;
 }
 
-function toIsoDate(dt: Date): string {
-  const y = dt.getFullYear();
-  const m = String(dt.getMonth() + 1).padStart(2, "0");
-  const d = String(dt.getDate()).padStart(2, "0");
-  return `${y}-${m}-${d}`;
-}
-
 export function AnalyticsView({
   accounts,
   categories,
@@ -62,6 +56,7 @@ export function AnalyticsView({
 }: AnalyticsViewProps) {
   const [period, setPeriod] = useState<PeriodMode>("monthly");
   const [hoveredBucket, setHoveredBucket] = useState<string | null>(null);
+  const [selectedBucket, setSelectedBucket] = useState<string | null>(null);
 
   const buckets = useMemo<Bucket[]>(() => {
     const now = new Date();
@@ -93,7 +88,7 @@ export function AnalyticsView({
     for (let i = 5; i >= 0; i--) {
       const start = new Date(thisWeekStart);
       start.setDate(start.getDate() - i * 7);
-      const key = toIsoDate(start);
+      const key = formatIsoDate(start);
       const label = start.toLocaleDateString("en-US", {
         month: "short",
         day: "numeric",
@@ -106,7 +101,7 @@ export function AnalyticsView({
       const [y, m, d] = tx.occurred_at.slice(0, 10).split("-").map(Number);
       if (!y || !m || !d) continue;
       const ws = getStartOfWeek(new Date(y, m - 1, d));
-      const b = map.get(toIsoDate(ws));
+      const b = map.get(formatIsoDate(ws));
       if (!b) continue;
       if (tx.type === "income") b.income += tx.amount;
       else if (tx.type === "expense") b.expense += tx.amount;
@@ -115,8 +110,9 @@ export function AnalyticsView({
   }, [period, transactions]);
 
   const currentBucket = buckets[buckets.length - 1];
+  const activeKey = hoveredBucket ?? selectedBucket;
   const activeBucket =
-    buckets.find((b) => b.key === hoveredBucket) ?? currentBucket;
+    buckets.find((b) => b.key === activeKey) ?? currentBucket;
 
   const totalIncome = buckets.reduce((s, b) => s + b.income, 0);
   const totalExpense = buckets.reduce((s, b) => s + b.expense, 0);
@@ -145,7 +141,7 @@ export function AnalyticsView({
       } else {
         const [y, m, d] = tx.occurred_at.slice(0, 10).split("-").map(Number);
         if (!y || !m || !d) continue;
-        key = toIsoDate(getStartOfWeek(new Date(y, m - 1, d)));
+        key = formatIsoDate(getStartOfWeek(new Date(y, m - 1, d)));
       }
       if (!validKeys.has(key)) continue;
       const catKey = tx.category_id ?? "__unallocated__";
@@ -206,7 +202,11 @@ export function AnalyticsView({
             <button
               key={p}
               type="button"
-              onClick={() => setPeriod(p)}
+              onClick={() => {
+                setPeriod(p);
+                setSelectedBucket(null);
+                setHoveredBucket(null);
+              }}
               className={`relative rounded-full px-3.5 py-1 text-xs font-medium capitalize transition-colors cursor-pointer ${
                 period === p
                   ? "text-[var(--fg-primary)]"
@@ -328,13 +328,18 @@ export function AnalyticsView({
                   b.expense > 0 ? 4 : 0,
                   (b.expense / maxBarValue) * 145,
                 );
-                const isHovered = hoveredBucket === b.key;
+                const isHighlighted =
+                  hoveredBucket === b.key ||
+                  (!hoveredBucket && selectedBucket === b.key);
 
                 return (
                   <g
                     key={b.key}
                     onMouseEnter={() => setHoveredBucket(b.key)}
                     onMouseLeave={() => setHoveredBucket(null)}
+                    onClick={() =>
+                      setSelectedBucket((prev) => (prev === b.key ? null : b.key))
+                    }
                     className="cursor-pointer"
                   >
                     <rect
@@ -343,7 +348,7 @@ export function AnalyticsView({
                       width={70}
                       height={165}
                       rx={10}
-                      fill={isHovered ? "var(--bg-hover)" : "transparent"}
+                      fill={isHighlighted ? "var(--bg-hover)" : "transparent"}
                     />
                     <motion.rect
                       x={groupX}
@@ -353,7 +358,7 @@ export function AnalyticsView({
                       width={20}
                       rx={6}
                       fill="var(--fin-income)"
-                      opacity={isHovered ? 1 : 0.85}
+                      opacity={isHighlighted ? 1 : 0.85}
                     />
                     <motion.rect
                       x={groupX + 26}
@@ -363,7 +368,7 @@ export function AnalyticsView({
                       width={20}
                       rx={6}
                       fill="var(--fin-expense)"
-                      opacity={isHovered ? 1 : 0.85}
+                      opacity={isHighlighted ? 1 : 0.85}
                     />
                     <text
                       x={groupX + 23}

@@ -1,9 +1,12 @@
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
   AlertTriangle,
   Archive,
+  ArchiveRestore,
   CalendarClock,
+  ChevronDown,
+  ChevronUp,
   CreditCard,
   Lock,
   Pencil,
@@ -12,6 +15,7 @@ import {
   RefreshCw,
   SlidersHorizontal,
   Smartphone,
+  Trash2,
   Wallet,
 } from "lucide-react";
 import type {
@@ -34,11 +38,13 @@ import { Button } from "./ui/Button";
 import { Card } from "./ui/Card";
 import { EnvelopeBar } from "./ui/EnvelopeBar";
 import { Logo } from "./ui/Logo";
+import { Modal } from "./ui/Modal";
 import { CARD_COLOR_PRESETS, VisualCard } from "./accounts/VisualCard";
 import { AccountTile } from "./accounts/AccountTile";
 
 interface VaultOverviewProps {
   accounts: Account[];
+  archivedAccounts: Account[];
   categories: Category[];
   allocations: AccountAllocation[];
   recurring: RecurringTransaction[];
@@ -48,6 +54,8 @@ interface VaultOverviewProps {
   onAddAccount: (defaultType?: AccountType) => void;
   onEditAccount: (account: Account) => void;
   onArchiveAccount: (account: Account) => void;
+  onRestoreAccount: (account: Account) => void;
+  onDeleteAccount: (account: Account) => Promise<void>;
   onEditAllocations: (account: Account) => void;
   onRebalanceAccount: (account: Account) => void;
   onPostRecurring: (item: RecurringTransaction) => Promise<void>;
@@ -56,6 +64,7 @@ interface VaultOverviewProps {
 
 export function VaultOverview({
   accounts,
+  archivedAccounts,
   categories,
   allocations,
   recurring,
@@ -65,11 +74,17 @@ export function VaultOverview({
   onAddAccount,
   onEditAccount,
   onArchiveAccount,
+  onRestoreAccount,
+  onDeleteAccount,
   onEditAllocations,
   onRebalanceAccount,
   onPostRecurring,
   onQuickSpendEnvelope,
 }: VaultOverviewProps) {
+  const [archivedOpen, setArchivedOpen] = useState(false);
+  const [confirmDeleteAccount, setConfirmDeleteAccount] =
+    useState<Account | null>(null);
+  const [deletingAccount, setDeletingAccount] = useState(false);
   useEffect(() => {
     if (accounts.length === 0) {
       if (selectedAccountId !== null) onSelectAccount(null);
@@ -97,12 +112,24 @@ export function VaultOverview({
     return { netWorth, spendable, reserved };
   }, [accounts]);
 
+  const allocationsByAccount = useMemo(() => {
+    const map = new Map<string, AccountAllocation[]>();
+    for (const al of allocations) {
+      const list = map.get(al.account_id);
+      if (list) list.push(al);
+      else map.set(al.account_id, [al]);
+    }
+    return map;
+  }, [allocations]);
+
+  const categoryMap = useMemo(
+    () => new Map(categories.map((c) => [c.id, c])),
+    [categories],
+  );
+
   const selectedAllocations = useMemo(
-    () =>
-      selected
-        ? allocations.filter((a) => a.account_id === selected.id)
-        : [],
-    [allocations, selected],
+    () => (selected ? (allocationsByAccount.get(selected.id) ?? []) : []),
+    [allocationsByAccount, selected],
   );
 
   const selectedSpendable = selected
@@ -550,7 +577,7 @@ export function VaultOverview({
               ) : (
                 <div className="space-y-4">
                   {selectedAllocations.map((al) => {
-                    const cat = categories.find((c) => c.id === al.category_id);
+                    const cat = categoryMap.get(al.category_id);
                     return (
                       <EnvelopeBar
                         key={al.id}
@@ -588,6 +615,113 @@ export function VaultOverview({
           </AnimatePresence>
         </div>
       )}
+
+      {/* Collapsible Archived Accounts Section (consolidated from AccountsView) */}
+      {archivedAccounts.length > 0 && (
+        <section className="space-y-3 pt-2">
+          <button
+            type="button"
+            onClick={() => setArchivedOpen((o) => !o)}
+            className="flex items-center gap-2 text-xs font-medium text-[var(--fg-muted)] hover:text-[var(--fg-primary)] transition-colors cursor-pointer"
+          >
+            {archivedOpen ? (
+              <ChevronUp className="h-3.5 w-3.5" />
+            ) : (
+              <ChevronDown className="h-3.5 w-3.5" />
+            )}
+            <span>Archived accounts ({archivedAccounts.length})</span>
+          </button>
+
+          {archivedOpen && (
+            <Card
+              padded={false}
+              className="divide-y divide-[var(--border-subtle)] overflow-hidden"
+            >
+              {archivedAccounts.map((acc) => (
+                <div
+                  key={acc.id}
+                  className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-xs"
+                >
+                  <div className="min-w-0">
+                    <p className="truncate font-medium text-[var(--fg-primary)]">
+                      {acc.name}
+                    </p>
+                    <p className="font-money text-[11px] text-[var(--fg-muted)]">
+                      {acc.type.replace("_", "-")} ·{" "}
+                      {formatMoney(acc.total_balance, currency)}
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      leftIcon={<ArchiveRestore className="h-3.5 w-3.5" />}
+                      onClick={() => onRestoreAccount(acc)}
+                    >
+                      Restore
+                    </Button>
+                    <Button
+                      variant="danger"
+                      size="sm"
+                      leftIcon={<Trash2 className="h-3.5 w-3.5" />}
+                      onClick={() => setConfirmDeleteAccount(acc)}
+                    >
+                      Delete
+                    </Button>
+                  </div>
+                </div>
+              ))}
+            </Card>
+          )}
+        </section>
+      )}
+
+      <Modal
+        open={Boolean(confirmDeleteAccount)}
+        onClose={() => setConfirmDeleteAccount(null)}
+        title="Delete account permanently?"
+        subtitle="This permanently removes the account, its allocations, and its transaction history."
+        footer={
+          <>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => setConfirmDeleteAccount(null)}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="danger"
+              size="sm"
+              disabled={deletingAccount}
+              onClick={async () => {
+                if (!confirmDeleteAccount) return;
+                setDeletingAccount(true);
+                try {
+                  await onDeleteAccount(confirmDeleteAccount);
+                  setConfirmDeleteAccount(null);
+                } finally {
+                  setDeletingAccount(false);
+                }
+              }}
+            >
+              {deletingAccount ? "Deleting..." : "Delete permanently"}
+            </Button>
+          </>
+        }
+      >
+        {confirmDeleteAccount && (
+          <p className="text-xs leading-relaxed text-[var(--fg-secondary)]">
+            Account{" "}
+            <strong className="font-medium text-[var(--fg-primary)]">
+              {confirmDeleteAccount.name}
+            </strong>{" "}
+            ({formatMoney(confirmDeleteAccount.total_balance, currency)}) will be
+            deleted and cannot be recovered without a JSON backup.
+          </p>
+        )}
+      </Modal>
     </div>
   );
 }

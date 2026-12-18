@@ -21,6 +21,7 @@ import {
   deleteRecurringTransaction,
   deleteTransactionWithRollback,
   exportFullBackup,
+  getErrorMessage,
   getSettings,
   listAccounts,
   listAllAllocations,
@@ -34,14 +35,18 @@ import {
   restoreFullBackup,
   saveAccountAllocations,
   setAccountArchived,
+  setRecurringActive,
   updateAccount,
+  updateCategory,
+  updateRecurringTransaction,
   updateSetting,
-  updateTransactionMeta,
+  updateTransactionWithRollback,
   type AllocationDraft,
   type CreateRecurringInput,
   type RecordExpenseInput,
   type RecordIncomeInput,
   type RecordTransferInput,
+  type UpdateTransactionInput,
 } from "./lib/db";
 import {
   applyTheme,
@@ -50,9 +55,11 @@ import {
   type ThemeMode,
 } from "./lib/theme";
 import { AppShell, type NavSection } from "./components/layout/AppShell";
-import { LaunchSplash } from "./components/layout/LaunchSplash";
+import {
+  getSkipSplashPreference,
+  LaunchSplash,
+} from "./components/layout/LaunchSplash";
 import { VaultOverview } from "./components/VaultOverview";
-import { AccountsView } from "./components/AccountsView";
 import { BudgetsView } from "./components/BudgetsView";
 import { TransactionsView } from "./components/TransactionsView";
 import { AnalyticsView } from "./components/AnalyticsView";
@@ -64,6 +71,7 @@ import {
 import { AllocationEditorModal } from "./components/budgets/AllocationEditorModal";
 import { RebalanceModal } from "./components/budgets/RebalanceModal";
 import { TransactionModal } from "./components/transactions/TransactionModal";
+import { Toast, type ToastMessage } from "./components/ui/Toast";
 import "./App.css";
 
 function App() {
@@ -79,7 +87,9 @@ function App() {
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [recurring, setRecurring] = useState<RecurringTransaction[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
-  const [showSplash, setShowSplash] = useState<boolean>(true);
+  const [showSplash, setShowSplash] = useState<boolean>(
+    () => !getSkipSplashPreference(),
+  );
 
   const [accountModalOpen, setAccountModalOpen] = useState(false);
   const [editingAccount, setEditingAccount] = useState<Account | null>(null);
@@ -93,6 +103,42 @@ function App() {
   const [selectedAccountId, setSelectedAccountId] = useState<string | null>(null);
   const [txPresetAccountId, setTxPresetAccountId] = useState<string | null>(null);
   const [txPresetCategoryId, setTxPresetCategoryId] = useState<string | null>(null);
+  const [toast, setToast] = useState<ToastMessage | null>(null);
+
+  const showErrorToast = useCallback((err: unknown, fallback: string) => {
+    setToast({
+      id: Date.now(),
+      tone: "error",
+      text: getErrorMessage(err, fallback),
+    });
+  }, []);
+
+  const refreshAccounts = useCallback(async () => {
+    setAllAccounts(await listAccounts(true));
+  }, []);
+
+  const refreshCategories = useCallback(async () => {
+    setCategories(await listCategories());
+  }, []);
+
+  const refreshAllocations = useCallback(async () => {
+    setAllocations(await listAllAllocations());
+  }, []);
+
+  const refreshRecurring = useCallback(async () => {
+    setRecurring(await listRecurringTransactions());
+  }, []);
+
+  const refreshFinancialState = useCallback(async () => {
+    const [accounts, allocs, txs] = await Promise.all([
+      listAccounts(true),
+      listAllAllocations(),
+      listTransactions(null),
+    ]);
+    setAllAccounts(accounts);
+    setAllocations(allocs);
+    setTransactions(txs);
+  }, []);
 
   const refreshData = useCallback(async () => {
     const [settings, accounts, cats, allocs, txs, recs] = await Promise.all([
@@ -100,7 +146,7 @@ function App() {
       listAccounts(true),
       listCategories(),
       listAllAllocations(),
-      listTransactions(500),
+      listTransactions(null),
       listRecurringTransactions(),
     ]);
     setThemeMode(settings.theme);
@@ -122,13 +168,17 @@ function App() {
 
   useEffect(() => {
     let active = true;
-    refreshData().finally(() => {
-      if (active) setLoading(false);
-    });
+    refreshData()
+      .catch((err) => {
+        if (active) showErrorToast(err, "Could not load local data.");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
     return () => {
       active = false;
     };
-  }, [refreshData]);
+  }, [refreshData, showErrorToast]);
 
   const activeAccounts = useMemo(
     () => allAccounts.filter((a) => a.is_archived === 0),
@@ -141,7 +191,9 @@ function App() {
 
   const handleChangeTheme = (next: ThemeMode) => {
     setThemeMode(next);
-    updateSetting("theme", next).catch(() => {});
+    updateSetting("theme", next).catch((err) =>
+      showErrorToast(err, "Could not save theme preference."),
+    );
   };
 
   const handleToggleTheme = () => {
@@ -150,7 +202,9 @@ function App() {
 
   const handleChangeCurrency = (next: string) => {
     setCurrency(next);
-    updateSetting("currency", next).catch(() => {});
+    updateSetting("currency", next).catch((err) =>
+      showErrorToast(err, "Could not save currency preference."),
+    );
   };
 
   // --- Account CRUD ---
@@ -172,22 +226,34 @@ function App() {
     } else {
       await createAccount(values);
     }
-    await refreshData();
+    await refreshAccounts();
   };
 
   const handleArchiveAccount = async (account: Account) => {
-    await setAccountArchived(account.id, true);
-    await refreshData();
+    try {
+      await setAccountArchived(account.id, true);
+      await refreshAccounts();
+    } catch (err) {
+      showErrorToast(err, "Could not archive account.");
+    }
   };
 
   const handleRestoreAccount = async (account: Account) => {
-    await setAccountArchived(account.id, false);
-    await refreshData();
+    try {
+      await setAccountArchived(account.id, false);
+      await refreshAccounts();
+    } catch (err) {
+      showErrorToast(err, "Could not restore account.");
+    }
   };
 
   const handleDeleteAccount = async (account: Account) => {
-    await deleteAccountPermanently(account.id);
-    await refreshData();
+    try {
+      await deleteAccountPermanently(account.id);
+      await refreshFinancialState();
+    } catch (err) {
+      showErrorToast(err, "Could not delete account.");
+    }
   };
 
   // --- Categories & Dynamic Allocations ---
@@ -196,13 +262,25 @@ function App() {
     color: string,
   ): Promise<Category> => {
     const created = await createCategory({ name, color });
-    await refreshData();
+    await refreshCategories();
     return created;
   };
 
+  const handleUpdateCategory = async (
+    id: string,
+    input: { name: string; color: string },
+  ) => {
+    await updateCategory(id, input);
+    await refreshCategories();
+  };
+
   const handleDeleteCategory = async (id: string) => {
-    await deleteCategory(id);
-    await refreshData();
+    try {
+      await deleteCategory(id);
+      await Promise.all([refreshCategories(), refreshAllocations()]);
+    } catch (err) {
+      showErrorToast(err, "Could not delete category.");
+    }
   };
 
   const handleSaveAllocations = async (
@@ -211,15 +289,20 @@ function App() {
     applyToBalances: boolean,
   ) => {
     await saveAccountAllocations(account, drafts, applyToBalances);
-    await refreshData();
+    await refreshAllocations();
   };
 
   const handleApplyRebalance = async (
     account: Account,
     accountAllocs: AccountAllocation[],
   ) => {
-    await applyAccountRebalance(account, accountAllocs);
-    await refreshData();
+    try {
+      await applyAccountRebalance(account, accountAllocs);
+      await refreshAllocations();
+    } catch (err) {
+      showErrorToast(err, "Could not rebalance envelopes.");
+      throw err;
+    }
   };
 
   // --- Transactions & Transfers ---
@@ -285,51 +368,85 @@ function App() {
 
   const handleRecordExpense = async (input: RecordExpenseInput) => {
     await recordExpense(input);
-    await refreshData();
+    await refreshFinancialState();
   };
 
   const handleRecordIncome = async (input: RecordIncomeInput) => {
     await recordIncome(input);
-    await refreshData();
+    await refreshFinancialState();
   };
 
   const handleRecordTransfer = async (input: RecordTransferInput) => {
     await recordTransfer(input);
-    await refreshData();
+    await refreshFinancialState();
   };
 
-  const handleUpdateTransactionMeta = async (
-    id: string,
-    input: { note: string; occurredAt: string },
+  const handleUpdateTransaction = async (
+    original: Transaction,
+    input: UpdateTransactionInput,
   ) => {
-    await updateTransactionMeta(id, input);
-    await refreshData();
+    await updateTransactionWithRollback(original, input);
+    await refreshFinancialState();
   };
 
   const handleDeleteTransaction = async (tx: Transaction) => {
-    await deleteTransactionWithRollback(tx);
-    await refreshData();
+    try {
+      await deleteTransactionWithRollback(tx);
+      await refreshFinancialState();
+    } catch (err) {
+      showErrorToast(err, "Could not delete transaction.");
+    }
   };
 
   // --- Recurring & Backup ---
   const handleCreateRecurring = async (input: CreateRecurringInput) => {
     await createRecurringTransaction(input);
-    await refreshData();
+    await refreshRecurring();
+  };
+
+  const handleUpdateRecurring = async (
+    id: string,
+    input: CreateRecurringInput,
+  ) => {
+    await updateRecurringTransaction(id, input);
+    await refreshRecurring();
+  };
+
+  const handleToggleRecurringActive = async (id: string, active: boolean) => {
+    try {
+      await setRecurringActive(id, active);
+      await refreshRecurring();
+    } catch (err) {
+      showErrorToast(err, "Could not update recurring status.");
+    }
   };
 
   const handleDeleteRecurring = async (id: string) => {
-    await deleteRecurringTransaction(id);
-    await refreshData();
+    try {
+      await deleteRecurringTransaction(id);
+      await refreshRecurring();
+    } catch (err) {
+      showErrorToast(err, "Could not delete recurring item.");
+    }
   };
 
   const handlePostRecurring = async (item: RecurringTransaction) => {
-    await postRecurringTransaction(item);
-    await refreshData();
+    try {
+      await postRecurringTransaction(item);
+      await Promise.all([refreshFinancialState(), refreshRecurring()]);
+    } catch (err) {
+      showErrorToast(err, "Could not post recurring transaction.");
+    }
   };
 
   const handleRestoreBackup = async (payload: BackupPayload) => {
-    await restoreFullBackup(payload);
-    await refreshData();
+    try {
+      await restoreFullBackup(payload);
+      await refreshData();
+    } catch (err) {
+      showErrorToast(err, "Could not restore backup.");
+      throw err;
+    }
   };
 
   const allocatingAccountAllocs = useMemo(
@@ -373,6 +490,7 @@ function App() {
               {activeNav === "overview" ? (
                 <VaultOverview
                   accounts={activeAccounts}
+                  archivedAccounts={archivedAccounts}
                   categories={categories}
                   allocations={allocations}
                   recurring={recurring}
@@ -382,23 +500,14 @@ function App() {
                   onAddAccount={handleOpenCreateAccount}
                   onEditAccount={handleOpenEditAccount}
                   onArchiveAccount={handleArchiveAccount}
+                  onRestoreAccount={handleRestoreAccount}
+                  onDeleteAccount={handleDeleteAccount}
                   onEditAllocations={(acc) => setAllocatingAccount(acc)}
                   onRebalanceAccount={(acc) => setRebalancingAccount(acc)}
                   onPostRecurring={handlePostRecurring}
                   onQuickSpendEnvelope={(accId, catId) =>
                     handleOpenTransaction("expense", accId, catId)
                   }
-                />
-              ) : activeNav === "accounts" ? (
-                <AccountsView
-                  accounts={activeAccounts}
-                  archivedAccounts={archivedAccounts}
-                  currency={currency}
-                  onAddAccount={handleOpenCreateAccount}
-                  onEditAccount={handleOpenEditAccount}
-                  onArchiveAccount={handleArchiveAccount}
-                  onRestoreAccount={handleRestoreAccount}
-                  onDeleteAccount={handleDeleteAccount}
                 />
               ) : activeNav === "budgets" ? (
                 <BudgetsView
@@ -407,6 +516,7 @@ function App() {
                   allocations={allocations}
                   currency={currency}
                   onCreateCategory={handleCreateCategory}
+                  onUpdateCategory={handleUpdateCategory}
                   onDeleteCategory={handleDeleteCategory}
                   onEditAllocations={(acc) => setAllocatingAccount(acc)}
                   onRebalanceAccount={(acc) => setRebalancingAccount(acc)}
@@ -417,7 +527,7 @@ function App() {
                   accounts={allAccounts}
                   categories={categories}
                   currency={currency}
-                  onUpdateMeta={handleUpdateTransactionMeta}
+                  onUpdateTransaction={handleUpdateTransaction}
                   onDelete={handleDeleteTransaction}
                 />
               ) : activeNav === "analytics" ? (
@@ -439,6 +549,8 @@ function App() {
                   onChangeTheme={handleChangeTheme}
                   onChangeCurrency={handleChangeCurrency}
                   onCreateRecurring={handleCreateRecurring}
+                  onUpdateRecurring={handleUpdateRecurring}
+                  onToggleRecurringActive={handleToggleRecurringActive}
                   onDeleteRecurring={handleDeleteRecurring}
                   onPostRecurring={handlePostRecurring}
                   onExportBackup={exportFullBackup}
@@ -494,6 +606,7 @@ function App() {
           onRecordTransfer={handleRecordTransfer}
         />
 
+        <Toast toast={toast} onDismiss={() => setToast(null)} />
         {showSplash && <LaunchSplash onDone={() => setShowSplash(false)} />}
       </AppShell>
     </MotionConfig>

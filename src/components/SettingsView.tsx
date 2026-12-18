@@ -1,9 +1,12 @@
-import { useRef, useState, type ChangeEvent, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import {
   CalendarClock,
   CheckCircle2,
   Download,
   FileSpreadsheet,
+  Pause,
+  Pencil,
+  Play,
   Plus,
   ShieldCheck,
   Trash2,
@@ -19,13 +22,22 @@ import type {
 } from "../types/domain";
 import type { ThemeMode } from "../lib/theme";
 import { getErrorMessage, type CreateRecurringInput } from "../lib/db";
-import { formatMoney, getCurrencySymbol, toCentavos } from "../lib/finance";
+import {
+  formatMoney,
+  fromCentavos,
+  getCurrencySymbol,
+  toCentavos,
+} from "../lib/finance";
 import {
   buildTransactionsCsv,
   getTodayIsoDate,
-  triggerFileDownload,
   validateBackupPayload,
 } from "../lib/export";
+import { pickTextFile, saveTextFile } from "../lib/fileIo";
+import {
+  getSkipSplashPreference,
+  setSkipSplashPreference,
+} from "./layout/LaunchSplash";
 import { Badge } from "./ui/Badge";
 import { Button } from "./ui/Button";
 import { Card } from "./ui/Card";
@@ -53,6 +65,8 @@ interface SettingsViewProps {
   onChangeTheme: (mode: ThemeMode) => void;
   onChangeCurrency: (currency: string) => void;
   onCreateRecurring: (input: CreateRecurringInput) => Promise<void>;
+  onUpdateRecurring: (id: string, input: CreateRecurringInput) => Promise<void>;
+  onToggleRecurringActive: (id: string, active: boolean) => Promise<void>;
   onDeleteRecurring: (id: string) => Promise<void>;
   onPostRecurring: (item: RecurringTransaction) => Promise<void>;
   onExportBackup: () => Promise<BackupPayload>;
@@ -69,12 +83,15 @@ export function SettingsView({
   onChangeTheme,
   onChangeCurrency,
   onCreateRecurring,
+  onUpdateRecurring,
+  onToggleRecurringActive,
   onDeleteRecurring,
   onPostRecurring,
   onExportBackup,
   onRestoreBackup,
 }: SettingsViewProps) {
   // Recurring form state
+  const [editingRecId, setEditingRecId] = useState<string | null>(null);
   const [recName, setRecName] = useState("");
   const [recType, setRecType] = useState<"expense" | "income">("expense");
   const [recAccountId, setRecAccountId] = useState(accounts[0]?.id ?? "");
@@ -86,12 +103,38 @@ export function SettingsView({
   const [recSaving, setRecSaving] = useState(false);
 
   // Backup / Restore state
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [skipSplash, setSkipSplash] = useState<boolean>(() =>
+    getSkipSplashPreference(),
+  );
   const [pendingRestore, setPendingRestore] = useState<BackupPayload | null>(null);
   const [restoring, setRestoring] = useState(false);
   const [backupNotice, setBackupNotice] = useState<string | null>(null);
 
   const today = getTodayIsoDate();
+
+  const resetRecForm = () => {
+    setEditingRecId(null);
+    setRecName("");
+    setRecAmount("");
+    setRecType("expense");
+    setRecAccountId(accounts[0]?.id ?? "");
+    setRecCategoryId("");
+    setRecCadence("monthly");
+    setRecDueDate(getTodayIsoDate());
+    setRecError(null);
+  };
+
+  const startEditRecurring = (item: RecurringTransaction) => {
+    setEditingRecId(item.id);
+    setRecName(item.name);
+    setRecType(item.type);
+    setRecAccountId(item.account_id);
+    setRecCategoryId(item.category_id ?? "");
+    setRecAmount(fromCentavos(item.amount).toFixed(2));
+    setRecCadence(item.cadence);
+    setRecDueDate(item.next_due_date);
+    setRecError(null);
+  };
 
   const handleAddRecurring = async (e: FormEvent) => {
     e.preventDefault();
@@ -113,7 +156,7 @@ export function SettingsView({
     setRecError(null);
     setRecSaving(true);
     try {
-      await onCreateRecurring({
+      const payload: CreateRecurringInput = {
         name: recName.trim(),
         type: recType,
         accountId: accId,
@@ -121,9 +164,13 @@ export function SettingsView({
         amount: toCentavos(amtNum),
         cadence: recCadence,
         nextDueDate: recDueDate,
-      });
-      setRecName("");
-      setRecAmount("");
+      };
+      if (editingRecId) {
+        await onUpdateRecurring(editingRecId, payload);
+      } else {
+        await onCreateRecurring(payload);
+      }
+      resetRecForm();
     } catch (err) {
       setRecError(getErrorMessage(err, "Could not save item."));
     } finally {
@@ -132,32 +179,38 @@ export function SettingsView({
   };
 
   const handleDownloadBackup = async () => {
-    const payload = await onExportBackup();
-    triggerFileDownload(
-      `fold-backup-${getTodayIsoDate()}.json`,
-      JSON.stringify(payload, null, 2),
-      "application/json",
-    );
-    setBackupNotice("Backup exported as JSON.");
-  };
-
-  const handleDownloadCsv = () => {
-    const csv = buildTransactionsCsv(transactions, accounts, categories);
-    triggerFileDownload(
-      `fold-transactions-${getTodayIsoDate()}.csv`,
-      csv,
-      "text/csv;charset=utf-8",
-    );
-    setBackupNotice("Transactions exported as CSV.");
-  };
-
-  const handlePickRestoreFile = async (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = "";
-    if (!file) return;
     try {
-      const text = await file.text();
-      const parsed = validateBackupPayload(JSON.parse(text));
+      const payload = await onExportBackup();
+      await saveTextFile({
+        filename: `fold-backup-${getTodayIsoDate()}.json`,
+        content: JSON.stringify(payload, null, 2),
+        mimeType: "application/json",
+      });
+      setBackupNotice("Backup exported as JSON.");
+    } catch (err) {
+      setBackupNotice(getErrorMessage(err, "Could not export backup."));
+    }
+  };
+
+  const handleDownloadCsv = async () => {
+    try {
+      const csv = buildTransactionsCsv(transactions, accounts, categories);
+      await saveTextFile({
+        filename: `fold-transactions-${getTodayIsoDate()}.csv`,
+        content: csv,
+        mimeType: "text/csv;charset=utf-8",
+      });
+      setBackupNotice("Transactions exported as CSV.");
+    } catch (err) {
+      setBackupNotice(getErrorMessage(err, "Could not export CSV."));
+    }
+  };
+
+  const handlePickRestoreFile = async () => {
+    try {
+      const picked = await pickTextFile({ accept: "application/json,.json" });
+      if (!picked) return;
+      const parsed = validateBackupPayload(JSON.parse(picked.text));
       setPendingRestore(parsed);
       setBackupNotice(null);
     } catch (err) {
@@ -218,6 +271,20 @@ export function SettingsView({
               </button>
             ))}
           </div>
+
+          <label className="flex items-center gap-2.5 pt-2 text-xs text-[var(--fg-secondary)] cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={skipSplash}
+              onChange={(e) => {
+                const next = e.target.checked;
+                setSkipSplash(next);
+                setSkipSplashPreference(next);
+              }}
+              className="h-4 w-4 rounded accent-[var(--accent)] cursor-pointer"
+            />
+            <span>Skip launch splash animation</span>
+          </label>
         </div>
 
         <div className="space-y-2.5">
@@ -336,21 +403,39 @@ export function SettingsView({
             </select>
           </div>
 
-          <div className="flex items-center justify-between pt-1">
+          <div className="flex items-center justify-between gap-2 pt-1">
             {recError ? (
               <p className="text-xs text-[var(--fin-expense)]">{recError}</p>
             ) : (
               <span />
             )}
-            <Button
-              type="submit"
-              variant="primary"
-              size="sm"
-              disabled={recSaving || accounts.length === 0}
-              leftIcon={<Plus className="h-3.5 w-3.5" />}
-            >
-              {recSaving ? "Adding..." : "Add schedule"}
-            </Button>
+            <div className="flex items-center gap-2">
+              {editingRecId && (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  onClick={resetRecForm}
+                >
+                  Cancel
+                </Button>
+              )}
+              <Button
+                type="submit"
+                variant="primary"
+                size="sm"
+                disabled={recSaving || accounts.length === 0}
+                leftIcon={
+                  editingRecId ? undefined : <Plus className="h-3.5 w-3.5" />
+                }
+              >
+                {recSaving
+                  ? "Saving..."
+                  : editingRecId
+                    ? "Save changes"
+                    : "Add schedule"}
+              </Button>
+            </div>
           </div>
         </form>
 
@@ -358,11 +443,14 @@ export function SettingsView({
           <div className="divide-y divide-[var(--border-subtle)] rounded-[var(--radius-md)] border border-[var(--border-subtle)]">
             {recurring.map((item) => {
               const acc = accounts.find((a) => a.id === item.account_id);
-              const isDue = item.next_due_date <= today;
+              const isPaused = item.is_active === 0;
+              const isDue = !isPaused && item.next_due_date <= today;
               return (
                 <div
                   key={item.id}
-                  className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-xs"
+                  className={`flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-xs ${
+                    isPaused ? "opacity-65" : ""
+                  }`}
                 >
                   <div className="flex items-center gap-3 min-w-0">
                     <CalendarClock className="h-4 w-4 shrink-0 text-[var(--fg-muted)]" />
@@ -371,9 +459,13 @@ export function SettingsView({
                         <span className="truncate font-medium text-[var(--fg-primary)]">
                           {item.name}
                         </span>
-                        <Badge tone={isDue ? "warning" : "neutral"}>
-                          {isDue ? "Due" : `Next ${item.next_due_date}`}
-                        </Badge>
+                        {isPaused ? (
+                          <Badge tone="neutral">Paused</Badge>
+                        ) : (
+                          <Badge tone={isDue ? "warning" : "neutral"}>
+                            {isDue ? "Due" : `Next ${item.next_due_date}`}
+                          </Badge>
+                        )}
                       </div>
                       <p className="text-[11px] text-[var(--fg-muted)]">
                         {acc?.name ?? "Account"} · {item.cadence}
@@ -381,7 +473,7 @@ export function SettingsView({
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2.5">
+                  <div className="flex items-center gap-2">
                     <span
                       className={`font-money font-semibold ${
                         item.type === "income"
@@ -392,13 +484,37 @@ export function SettingsView({
                       {item.type === "income" ? "+" : "-"}
                       {formatMoney(item.amount, currency)}
                     </span>
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      onClick={() => onPostRecurring(item)}
+                    {!isPaused && (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => onPostRecurring(item)}
+                      >
+                        Post now
+                      </Button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => onToggleRecurringActive(item.id, isPaused)}
+                      title={isPaused ? `Resume ${item.name}` : `Pause ${item.name}`}
+                      aria-label={isPaused ? `Resume ${item.name}` : `Pause ${item.name}`}
+                      className="rounded-full p-1.5 text-[var(--fg-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
                     >
-                      Post now
-                    </Button>
+                      {isPaused ? (
+                        <Play className="h-3.5 w-3.5" />
+                      ) : (
+                        <Pause className="h-3.5 w-3.5" />
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => startEditRecurring(item)}
+                      title={`Edit ${item.name}`}
+                      aria-label={`Edit ${item.name}`}
+                      className="rounded-full p-1.5 text-[var(--fg-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                    </button>
                     <button
                       type="button"
                       onClick={() => onDeleteRecurring(item.id)}
@@ -440,7 +556,7 @@ export function SettingsView({
             variant="secondary"
             size="sm"
             leftIcon={<Upload className="h-3.5 w-3.5" />}
-            onClick={() => fileInputRef.current?.click()}
+            onClick={handlePickRestoreFile}
           >
             Restore from JSON
           </Button>
@@ -452,13 +568,6 @@ export function SettingsView({
           >
             Export CSV
           </Button>
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="application/json,.json"
-            onChange={handlePickRestoreFile}
-            className="hidden"
-          />
         </div>
 
         {backupNotice && (

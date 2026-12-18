@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { motion } from "motion/react";
-import { AlertTriangle, ArrowDown, Sparkles } from "lucide-react";
+import { AlertTriangle, ArrowDown, CheckCircle2, Sparkles } from "lucide-react";
 import { SPRING_CRISP } from "../../lib/motion";
+import { getTodayIsoDate } from "../../lib/export";
 import type {
   Account,
   AccountAllocation,
@@ -43,12 +44,35 @@ interface TransactionModalProps {
   onRecordTransfer: (input: RecordTransferInput) => Promise<void>;
 }
 
-function todayDateInput(): string {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, "0");
-  const d = String(now.getDate()).padStart(2, "0");
-  return `${y}-${m}-${d}`;
+const LAST_TX_PREFS_KEY = "fold:tx:last-prefs:v1";
+
+interface ModeTxPref {
+  accountId?: string;
+  toAccountId?: string;
+  categoryId?: string;
+  routeMode?: AllocationRouteMode;
+  toCategoryId?: string;
+}
+
+type LastTxPrefs = Partial<Record<TransactionType, ModeTxPref>>;
+
+function loadLastTxPrefs(): LastTxPrefs {
+  try {
+    const raw = localStorage.getItem(LAST_TX_PREFS_KEY);
+    return raw ? (JSON.parse(raw) as LastTxPrefs) : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveLastTxPref(mode: TransactionType, pref: ModeTxPref): void {
+  try {
+    const all = loadLastTxPrefs();
+    all[mode] = pref;
+    localStorage.setItem(LAST_TX_PREFS_KEY, JSON.stringify(all));
+  } catch {
+    // ignore storage errors
+  }
 }
 
 function parseAmount(raw: string): number {
@@ -72,6 +96,9 @@ export function TransactionModal({
   onRecordIncome,
   onRecordTransfer,
 }: TransactionModalProps) {
+  const amountRef = useRef<HTMLInputElement | null>(null);
+  const keepOpenAfterSaveRef = useRef(false);
+
   const [mode, setMode] = useState<TransactionType>(initialMode);
   const [accountId, setAccountId] = useState<string>("");
   const [toAccountId, setToAccountId] = useState<string>("");
@@ -79,31 +106,65 @@ export function TransactionModal({
   const [routeMode, setRouteMode] = useState<AllocationRouteMode>("auto");
   const [toCategoryId, setToCategoryId] = useState<string>("");
   const [amountInput, setAmountInput] = useState<string>("");
-  const [dateInput, setDateInput] = useState<string>(todayDateInput());
+  const [dateInput, setDateInput] = useState<string>(getTodayIsoDate());
   const [note, setNote] = useState<string>("");
   const [overrideMaintaining, setOverrideMaintaining] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
+  const [batchNotice, setBatchNotice] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState<boolean>(false);
+
+  const applyDefaultsForMode = (
+    targetMode: TransactionType,
+    presetAccId?: string | null,
+    presetCatId?: string | null,
+  ) => {
+    const pref = loadLastTxPrefs()[targetMode];
+    const hasPresetAcc =
+      Boolean(presetAccId) && accounts.some((a) => a.id === presetAccId);
+    const hasPrefAcc =
+      Boolean(pref?.accountId) && accounts.some((a) => a.id === pref?.accountId);
+    const first = hasPresetAcc
+      ? (presetAccId as string)
+      : hasPrefAcc
+        ? (pref!.accountId as string)
+        : (accounts[0]?.id ?? "");
+
+    const hasPrefToAcc =
+      Boolean(pref?.toAccountId) &&
+      pref?.toAccountId !== first &&
+      accounts.some((a) => a.id === pref?.toAccountId);
+    const second = hasPrefToAcc
+      ? (pref!.toAccountId as string)
+      : (accounts.find((a) => a.id !== first)?.id ?? accounts[1]?.id ?? "");
+
+    const validCat = (id?: string | null) =>
+      id && categories.some((c) => c.id === id) ? id : "";
+
+    setAccountId(first);
+    setToAccountId(second);
+    setCategoryId(
+      presetCatId !== undefined && presetCatId !== null
+        ? validCat(presetCatId)
+        : validCat(pref?.categoryId),
+    );
+    setRouteMode(pref?.routeMode ?? "auto");
+    setToCategoryId(validCat(pref?.toCategoryId));
+  };
 
   useEffect(() => {
     if (!open) return;
     setMode(initialMode);
-    const hasInitial =
-      initialAccountId && accounts.some((a) => a.id === initialAccountId);
-    const first = hasInitial ? initialAccountId : (accounts[0]?.id ?? "");
-    const second =
-      accounts.find((a) => a.id !== first)?.id ?? accounts[1]?.id ?? "";
-    setAccountId(first);
-    setToAccountId(second);
-    setCategoryId(initialCategoryId ?? "");
-    setRouteMode("auto");
-    setToCategoryId("");
+    applyDefaultsForMode(initialMode, initialAccountId, initialCategoryId);
     setAmountInput("");
-    setDateInput(todayDateInput());
+    setDateInput(getTodayIsoDate());
     setNote("");
     setOverrideMaintaining(false);
     setError(null);
+    setBatchNotice(null);
     setSubmitting(false);
+    const focusTimer = window.setTimeout(() => amountRef.current?.focus(), 60);
+    return () => window.clearTimeout(focusTimer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, initialMode, initialAccountId, initialCategoryId, accounts]);
 
   // Reset override when amount or source account changes
@@ -249,8 +310,26 @@ export function TransactionModal({
           occurredAt: dateInput,
         });
       }
-      onClose();
+      saveLastTxPref(mode, {
+        accountId: sourceAccount.id,
+        toAccountId: mode === "transfer" ? destAccount?.id : undefined,
+        categoryId: categoryId || undefined,
+        routeMode,
+        toCategoryId: routeMode === "single" ? toCategoryId || undefined : undefined,
+      });
+
+      if (keepOpenAfterSaveRef.current) {
+        keepOpenAfterSaveRef.current = false;
+        setAmountInput("");
+        setNote("");
+        setOverrideMaintaining(false);
+        setBatchNotice("Saved — ready for next entry.");
+        window.setTimeout(() => amountRef.current?.focus(), 40);
+      } else {
+        onClose();
+      }
     } catch (err) {
+      keepOpenAfterSaveRef.current = false;
       setError(getErrorMessage(err, "Could not record transaction."));
     } finally {
       setSubmitting(false);
@@ -282,11 +361,26 @@ export function TransactionModal({
             Cancel
           </Button>
           <Button
+            variant="secondary"
+            size="sm"
+            type="submit"
+            form="transaction-form"
+            disabled={submitting || accounts.length === 0}
+            onClick={() => {
+              keepOpenAfterSaveRef.current = true;
+            }}
+          >
+            Save &amp; add another
+          </Button>
+          <Button
             variant={maintainingCheck?.dipsIntoMaintaining ? "danger" : "primary"}
             size="sm"
             type="submit"
             form="transaction-form"
             disabled={submitting || accounts.length === 0}
+            onClick={() => {
+              keepOpenAfterSaveRef.current = false;
+            }}
           >
             {submitting
               ? "Saving..."
@@ -326,9 +420,9 @@ export function TransactionModal({
                 type="button"
                 onClick={() => {
                   setMode(item.id);
-                  setCategoryId("");
-                  setToCategoryId("");
+                  applyDefaultsForMode(item.id);
                   setError(null);
+                  setBatchNotice(null);
                 }}
                 className={`relative rounded-full py-1.5 text-xs font-medium transition-colors cursor-pointer ${
                   mode === item.id
@@ -348,16 +442,27 @@ export function TransactionModal({
             ))}
           </div>
 
+          {batchNotice && (
+            <p className="inline-flex items-center gap-1.5 text-xs text-[var(--fin-income)]">
+              <CheckCircle2 className="h-3.5 w-3.5" />
+              {batchNotice}
+            </p>
+          )}
+
           {/* Amount & Date */}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <Input
+              ref={amountRef}
               label="Amount"
               prefixText={getCurrencySymbol(currency)}
               mono
               inputMode="decimal"
               placeholder="0.00"
               value={amountInput}
-              onChange={(e) => setAmountInput(e.target.value)}
+              onChange={(e) => {
+                setAmountInput(e.target.value);
+                if (batchNotice) setBatchNotice(null);
+              }}
               autoFocus
             />
             <Input

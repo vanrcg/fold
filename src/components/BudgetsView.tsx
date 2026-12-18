@@ -1,10 +1,12 @@
-import { useState, type FormEvent } from "react";
+import { useMemo, useState, type FormEvent } from "react";
 import {
   CreditCard,
+  Pencil,
   Plus,
   RefreshCw,
   SlidersHorizontal,
   Smartphone,
+  Sparkles,
   Trash2,
   Wallet,
 } from "lucide-react";
@@ -19,6 +21,8 @@ import { Badge } from "./ui/Badge";
 import { Button } from "./ui/Button";
 import { Card } from "./ui/Card";
 import { EnvelopeBar } from "./ui/EnvelopeBar";
+import { Input } from "./ui/Input";
+import { Modal } from "./ui/Modal";
 import { CATEGORY_COLOR_SWATCHES } from "./budgets/AllocationEditorModal";
 
 interface BudgetsViewProps {
@@ -27,10 +31,22 @@ interface BudgetsViewProps {
   allocations: AccountAllocation[];
   currency: string;
   onCreateCategory: (name: string, color: string) => Promise<Category>;
+  onUpdateCategory: (
+    id: string,
+    input: { name: string; color: string },
+  ) => Promise<void>;
   onDeleteCategory: (id: string) => Promise<void>;
   onEditAllocations: (account: Account) => void;
   onRebalanceAccount: (account: Account) => void;
 }
+
+const STARTER_CATEGORIES: { name: string; color: string }[] = [
+  { name: "Bills", color: "#5b7cfa" },
+  { name: "Food", color: "#f97316" },
+  { name: "Transport", color: "#14b8a6" },
+  { name: "Savings", color: "#10b981" },
+  { name: "Wants", color: "#a855f7" },
+];
 
 export function BudgetsView({
   accounts,
@@ -38,6 +54,7 @@ export function BudgetsView({
   allocations,
   currency,
   onCreateCategory,
+  onUpdateCategory,
   onDeleteCategory,
   onEditAllocations,
   onRebalanceAccount,
@@ -46,6 +63,66 @@ export function BudgetsView({
   const [color, setColor] = useState(CATEGORY_COLOR_SWATCHES[0]);
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const [editingCat, setEditingCat] = useState<Category | null>(null);
+  const [editCatName, setEditCatName] = useState("");
+  const [editCatColor, setEditCatColor] = useState(CATEGORY_COLOR_SWATCHES[0]);
+  const [editCatError, setEditCatError] = useState<string | null>(null);
+  const [savingCat, setSavingCat] = useState(false);
+
+  const [confirmDeleteCat, setConfirmDeleteCat] = useState<Category | null>(null);
+  const [deletingCat, setDeletingCat] = useState(false);
+  const [seedingStarters, setSeedingStarters] = useState(false);
+
+  const handleSeedStarters = async () => {
+    setError(null);
+    setSeedingStarters(true);
+    try {
+      for (const starter of STARTER_CATEGORIES) {
+        await onCreateCategory(starter.name, starter.color);
+      }
+    } catch (err) {
+      setError(getErrorMessage(err, "Could not add starter categories."));
+    } finally {
+      setSeedingStarters(false);
+    }
+  };
+
+  const handleConfirmDeleteCat = async () => {
+    if (!confirmDeleteCat) return;
+    setDeletingCat(true);
+    try {
+      await onDeleteCategory(confirmDeleteCat.id);
+      setConfirmDeleteCat(null);
+    } finally {
+      setDeletingCat(false);
+    }
+  };
+
+  const startEditCategory = (cat: Category) => {
+    setEditingCat(cat);
+    setEditCatName(cat.name);
+    setEditCatColor(cat.color);
+    setEditCatError(null);
+  };
+
+  const handleSaveCategoryEdit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!editingCat || !editCatName.trim()) return;
+    setEditCatError(null);
+    setSavingCat(true);
+    try {
+      await onUpdateCategory(editingCat.id, {
+        name: editCatName.trim(),
+        color: editCatColor,
+      });
+      setEditingCat(null);
+    } catch (err) {
+      setEditCatError(getErrorMessage(err, "Could not update category."));
+    } finally {
+      setSavingCat(false);
+    }
+  };
 
   const handleCreate = async (e: FormEvent) => {
     e.preventDefault();
@@ -67,7 +144,36 @@ export function BudgetsView({
     }
   };
 
-  const activeAccountIds = new Set(accounts.map((a) => a.id));
+  const activeAccountIds = useMemo(
+    () => new Set(accounts.map((a) => a.id)),
+    [accounts],
+  );
+
+  const allocationsByAccount = useMemo(() => {
+    const map = new Map<string, AccountAllocation[]>();
+    for (const al of allocations) {
+      const list = map.get(al.account_id);
+      if (list) list.push(al);
+      else map.set(al.account_id, [al]);
+    }
+    return map;
+  }, [allocations]);
+
+  const allocationsByCategory = useMemo(() => {
+    const map = new Map<string, AccountAllocation[]>();
+    for (const al of allocations) {
+      if (!activeAccountIds.has(al.account_id)) continue;
+      const list = map.get(al.category_id);
+      if (list) list.push(al);
+      else map.set(al.category_id, [al]);
+    }
+    return map;
+  }, [allocations, activeAccountIds]);
+
+  const categoryMap = useMemo(
+    () => new Map(categories.map((c) => [c.id, c])),
+    [categories],
+  );
 
   return (
     <div className="mx-auto max-w-[1160px] space-y-8 pb-10">
@@ -140,15 +246,26 @@ export function BudgetsView({
 
         {/* Category Pills Grid */}
         {categories.length === 0 ? (
-          <p className="py-3 text-center text-xs text-[var(--fg-muted)]">
-            No categories yet. Add your first category above.
-          </p>
+          <div className="flex flex-col items-center justify-center gap-3 py-4 text-center">
+            <p className="text-xs text-[var(--fg-muted)]">
+              No categories yet. Add your own above or start with a preset pack.
+            </p>
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={seedingStarters}
+              leftIcon={<Sparkles className="h-3.5 w-3.5 text-[var(--accent)]" />}
+              onClick={handleSeedStarters}
+            >
+              {seedingStarters
+                ? "Adding starter categories..."
+                : "Add starter categories (Bills, Food, Transport, Savings, Wants)"}
+            </Button>
+          </div>
         ) : (
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
             {categories.map((cat) => {
-              const catAllocs = allocations.filter(
-                (a) => a.category_id === cat.id && activeAccountIds.has(a.account_id),
-              );
+              const catAllocs = allocationsByCategory.get(cat.id) ?? [];
               const totalAllocated = catAllocs.reduce(
                 (sum, a) => sum + a.allocated_amount,
                 0,
@@ -175,15 +292,26 @@ export function BudgetsView({
                     </div>
                   </div>
 
-                  <button
-                    type="button"
-                    title={`Delete ${cat.name}`}
-                    aria-label={`Delete ${cat.name}`}
-                    onClick={() => onDeleteCategory(cat.id)}
-                    className="rounded-full p-1.5 text-[var(--fg-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--fin-expense)] transition-colors cursor-pointer"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      title={`Edit ${cat.name}`}
+                      aria-label={`Edit ${cat.name}`}
+                      onClick={() => startEditCategory(cat)}
+                      className="rounded-full p-1.5 text-[var(--fg-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] transition-colors cursor-pointer"
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      title={`Delete ${cat.name}`}
+                      aria-label={`Delete ${cat.name}`}
+                      onClick={() => setConfirmDeleteCat(cat)}
+                      className="rounded-full p-1.5 text-[var(--fg-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--fin-expense)] transition-colors cursor-pointer"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
                 </div>
               );
             })}
@@ -204,7 +332,7 @@ export function BudgetsView({
         ) : (
           <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
             {accounts.map((acc) => {
-              const accAllocs = allocations.filter((a) => a.account_id === acc.id);
+              const accAllocs = allocationsByAccount.get(acc.id) ?? [];
               const spendable = getSpendableBalance(
                 acc.total_balance,
                 acc.maintaining_balance,
@@ -282,7 +410,7 @@ export function BudgetsView({
                   ) : (
                     <div className="space-y-3.5">
                       {accAllocs.map((al) => {
-                        const cat = categories.find((c) => c.id === al.category_id);
+                        const cat = categoryMap.get(al.category_id);
                         return (
                           <EnvelopeBar
                             key={al.id}
@@ -309,6 +437,112 @@ export function BudgetsView({
           </div>
         )}
       </section>
+
+      <Modal
+        open={Boolean(editingCat)}
+        onClose={() => setEditingCat(null)}
+        title="Edit category"
+        subtitle="Changes apply immediately across Overview, Budgets, Transactions, and Analytics."
+        footer={
+          <>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => setEditingCat(null)}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              form="edit-category-form"
+              variant="primary"
+              size="sm"
+              disabled={!editCatName.trim() || savingCat}
+            >
+              {savingCat ? "Saving..." : "Save changes"}
+            </Button>
+          </>
+        }
+      >
+        <form
+          id="edit-category-form"
+          onSubmit={handleSaveCategoryEdit}
+          className="space-y-4"
+        >
+          <Input
+            label="Category name"
+            value={editCatName}
+            onChange={(e) => setEditCatName(e.target.value)}
+            required
+          />
+          <div className="space-y-2">
+            <label className="text-xs font-medium text-[var(--fg-secondary)]">
+              Color
+            </label>
+            <div className="flex flex-wrap items-center gap-2">
+              {CATEGORY_COLOR_SWATCHES.map((swatch) => (
+                <button
+                  key={swatch}
+                  type="button"
+                  onClick={() => setEditCatColor(swatch)}
+                  style={{ backgroundColor: swatch }}
+                  className={`h-6 w-6 rounded-full transition-transform cursor-pointer ${
+                    editCatColor === swatch
+                      ? "scale-110 ring-2 ring-[var(--accent)] ring-offset-2 ring-offset-[var(--bg-surface)]"
+                      : "opacity-75 hover:opacity-100"
+                  }`}
+                />
+              ))}
+            </div>
+          </div>
+          {editCatError && (
+            <p className="text-xs text-[var(--fin-expense)]">{editCatError}</p>
+          )}
+        </form>
+      </Modal>
+      <Modal
+        open={Boolean(confirmDeleteCat)}
+        onClose={() => setConfirmDeleteCat(null)}
+        title="Delete category?"
+        subtitle="Existing transactions will be preserved as Unallocated."
+        footer={
+          <>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => setConfirmDeleteCat(null)}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="danger"
+              size="sm"
+              disabled={deletingCat}
+              onClick={handleConfirmDeleteCat}
+            >
+              {deletingCat ? "Deleting..." : "Delete category"}
+            </Button>
+          </>
+        }
+      >
+        {confirmDeleteCat && (
+          <p className="text-xs leading-relaxed text-[var(--fg-secondary)]">
+            Deleting{" "}
+            <strong className="font-medium text-[var(--fg-primary)]">
+              {confirmDeleteCat.name}
+            </strong>{" "}
+            will remove its budget envelope from{" "}
+            <strong>
+              {(allocationsByCategory.get(confirmDeleteCat.id) ?? []).length}
+            </strong>{" "}
+            active{" "}
+            {(allocationsByCategory.get(confirmDeleteCat.id) ?? []).length === 1
+              ? "account"
+              : "accounts"}
+            .
+          </p>
+        )}
+      </Modal>
     </div>
   );
 }
