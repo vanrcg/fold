@@ -1,5 +1,7 @@
 # Fold — Development Roadmap
 
+> Looking for the Android port plan? See [ANDROID_ROADMAP.md](./ANDROID_ROADMAP.md).
+
 ## 1. Architecture & Tech Stack
 - **Platform:** Offline-first Desktop Application
 - **Framework:** Tauri (Rust core) + React 19 + TypeScript + Tailwind CSS v4 + Lucide Icons

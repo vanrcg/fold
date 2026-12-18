@@ -17,7 +17,11 @@ import {
   rebalanceEnvelopes,
   splitAmountByTargets,
 } from "./finance";
-import { advanceDueDate, getTodayIsoDate } from "./export";
+import {
+  advanceDueDate,
+  getTodayIsoDate,
+  validateBackupPayload,
+} from "./export";
 
 const DB_URL = "sqlite:fold.db";
 const FALLBACK_ACCOUNTS_KEY = "fold:accounts:v1";
@@ -606,17 +610,23 @@ export interface RecordTransferInput {
   occurredAt: string;
 }
 
-export async function listTransactions(limit = 500): Promise<Transaction[]> {
+export async function listTransactions(
+  limit: number | null = 500,
+): Promise<Transaction[]> {
   if (!isTauriRuntime()) {
-    return readFallback<Transaction>(FALLBACK_TRANSACTIONS_KEY)
-      .sort(
-        (a, b) =>
-          b.occurred_at.localeCompare(a.occurred_at) ||
-          b.created_at.localeCompare(a.created_at),
-      )
-      .slice(0, limit);
+    const sorted = readFallback<Transaction>(FALLBACK_TRANSACTIONS_KEY).sort(
+      (a, b) =>
+        b.occurred_at.localeCompare(a.occurred_at) ||
+        b.created_at.localeCompare(a.created_at),
+    );
+    return limit === null ? sorted : sorted.slice(0, limit);
   }
   const db = await getDb();
+  if (limit === null) {
+    return db.select<Transaction[]>(
+      "SELECT * FROM transactions ORDER BY occurred_at DESC, created_at DESC",
+    );
+  }
   return db.select<Transaction[]>(
     "SELECT * FROM transactions ORDER BY occurred_at DESC, created_at DESC LIMIT $1",
     [limit],
@@ -1333,7 +1343,7 @@ export async function exportFullBackup(): Promise<BackupPayload> {
       listAccounts(true),
       listCategories(),
       listAllAllocations(),
-      listTransactions(10000),
+      listTransactions(null),
       listRecurringTransactions(),
     ]);
 
@@ -1349,26 +1359,67 @@ export async function exportFullBackup(): Promise<BackupPayload> {
   };
 }
 
-export async function restoreFullBackup(payload: BackupPayload): Promise<void> {
-  if (!isTauriRuntime()) {
-    localStorage.setItem(FALLBACK_SETTINGS_KEY, JSON.stringify(payload.settings));
-    writeFallback(FALLBACK_ACCOUNTS_KEY, payload.accounts);
-    writeFallback(FALLBACK_CATEGORIES_KEY, payload.categories);
-    writeFallback(FALLBACK_ALLOCATIONS_KEY, payload.allocations);
-    writeFallback(FALLBACK_TRANSACTIONS_KEY, payload.transactions);
-    writeFallback(FALLBACK_RECURRING_KEY, payload.recurring);
-    return;
-  }
+async function readSnapshotFromDb(db: Database): Promise<BackupPayload> {
+  const [
+    settingRows,
+    accounts,
+    categories,
+    allocations,
+    transactions,
+    recurring,
+  ] = await Promise.all([
+    db.select<{ key: string; value: string }[]>("SELECT key, value FROM settings"),
+    db.select<Account[]>("SELECT * FROM accounts ORDER BY type ASC, name ASC"),
+    db.select<Category[]>("SELECT * FROM categories ORDER BY name ASC"),
+    db.select<AccountAllocation[]>(
+      "SELECT * FROM account_allocations ORDER BY target_percent DESC",
+    ),
+    db.select<Transaction[]>(
+      "SELECT * FROM transactions ORDER BY occurred_at DESC, created_at DESC",
+    ),
+    db.select<RecurringTransaction[]>(
+      "SELECT * FROM recurring_transactions ORDER BY next_due_date ASC",
+    ),
+  ]);
 
-  const db = await getDb();
+  const map = new Map(settingRows.map((r) => [r.key, r.value]));
+  const theme = map.get("theme");
+  return {
+    version: 1,
+    exported_at: nowIso(),
+    settings: {
+      currency: map.get("currency") ?? "PHP",
+      theme:
+        theme === "light" || theme === "dark" || theme === "system"
+          ? theme
+          : "system",
+    },
+    accounts,
+    categories,
+    allocations,
+    transactions,
+    recurring,
+  };
+}
+
+async function writeSnapshotToDb(
+  db: Database,
+  payload: BackupPayload,
+): Promise<void> {
   await db.execute("DELETE FROM transactions");
   await db.execute("DELETE FROM recurring_transactions");
   await db.execute("DELETE FROM account_allocations");
   await db.execute("DELETE FROM categories");
   await db.execute("DELETE FROM accounts");
 
-  await updateSetting("currency", payload.settings.currency);
-  await updateSetting("theme", payload.settings.theme);
+  await db.execute(
+    "INSERT INTO settings (key, value) VALUES ($1, $2) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+    ["currency", payload.settings.currency],
+  );
+  await db.execute(
+    "INSERT INTO settings (key, value) VALUES ($1, $2) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+    ["theme", payload.settings.theme],
+  );
 
   for (const acc of payload.accounts) {
     await db.execute(
@@ -1455,4 +1506,46 @@ export async function restoreFullBackup(payload: BackupPayload): Promise<void> {
       ],
     );
   }
+}
+
+export async function restoreFullBackup(payload: BackupPayload): Promise<void> {
+  const validated = validateBackupPayload(payload);
+
+  if (!isTauriRuntime()) {
+    const previous = await exportFullBackup();
+    try {
+      localStorage.setItem(
+        FALLBACK_SETTINGS_KEY,
+        JSON.stringify(validated.settings),
+      );
+      writeFallback(FALLBACK_ACCOUNTS_KEY, validated.accounts);
+      writeFallback(FALLBACK_CATEGORIES_KEY, validated.categories);
+      writeFallback(FALLBACK_ALLOCATIONS_KEY, validated.allocations);
+      writeFallback(FALLBACK_TRANSACTIONS_KEY, validated.transactions);
+      writeFallback(FALLBACK_RECURRING_KEY, validated.recurring);
+    } catch (err) {
+      localStorage.setItem(
+        FALLBACK_SETTINGS_KEY,
+        JSON.stringify(previous.settings),
+      );
+      writeFallback(FALLBACK_ACCOUNTS_KEY, previous.accounts);
+      writeFallback(FALLBACK_CATEGORIES_KEY, previous.categories);
+      writeFallback(FALLBACK_ALLOCATIONS_KEY, previous.allocations);
+      writeFallback(FALLBACK_TRANSACTIONS_KEY, previous.transactions);
+      writeFallback(FALLBACK_RECURRING_KEY, previous.recurring);
+      throw err;
+    }
+    return;
+  }
+
+  const db = await getDb();
+  await withWriteLock(async () => {
+    const previous = await readSnapshotFromDb(db);
+    try {
+      await writeSnapshotToDb(db, validated);
+    } catch (err) {
+      await writeSnapshotToDb(db, previous);
+      throw err;
+    }
+  });
 }
