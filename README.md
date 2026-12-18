@@ -12,6 +12,9 @@
     <a href="https://github.com/vanrcg/fold/releases/latest">
       <img src="https://img.shields.io/badge/Download_for_Windows-v1.0.4_(2.4_MB)-5B7CFA?style=for-the-badge" alt="Download Fold for Windows" />
     </a>
+    <a href="https://github.com/vanrcg/fold/releases/latest">
+      <img src="https://img.shields.io/badge/Download_for_Android-v1.0.4_(8.6_MB)-3DDC84?style=for-the-badge" alt="Download Fold for Android" />
+    </a>
   </p>
 
   <p>
@@ -65,6 +68,12 @@ Most money apps ask for your bank logins, charge monthly subscriptions, or lump 
 1. Visit the [**Latest Release**](https://github.com/vanrcg/fold/releases/latest) page.
 2. Download **`Fold_1.0.4_x64-setup.exe`** (`2.4 MB`).
 3. Double-click to install—no administrator password needed.
+
+## Getting Started on Android
+
+1. Visit the [**Latest Release**](https://github.com/vanrcg/fold/releases/latest) page on your phone (Android 8.0+, `arm64-v8a`).
+2. Download **`Fold_1.0.4_android_arm64.apk`** (`8.6 MB`).
+3. Open the APK and allow installation from your browser/files app when prompted.
 
 ---
 

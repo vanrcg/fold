@@ -23,3 +23,8 @@ dist-installer
 *.njsproj
 *.sln
 *.sw?
+
+# Android release signing
+*.jks
+*.keystore
+src-tauri/gen/android/key.properties
