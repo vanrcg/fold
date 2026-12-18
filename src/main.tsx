@@ -1,6 +1,7 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
+import { ErrorBoundary } from "./components/ui/ErrorBoundary";
 import { isDesktopRuntime, toggleDesktopFullscreen } from "./lib/platform";
 
 if (isDesktopRuntime()) {
@@ -47,6 +48,8 @@ if (isDesktopRuntime()) {
 
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
-    <App />
+    <ErrorBoundary>
+      <App />
+    </ErrorBoundary>
   </React.StrictMode>,
 );

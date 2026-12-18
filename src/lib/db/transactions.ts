@@ -414,6 +414,397 @@ export async function recordTransfer(input: RecordTransferInput): Promise<Transa
   return tx;
 }
 
+export interface UpdateTransactionInput {
+  accountId: string;
+  toAccountId?: string | null;
+  categoryId: string | null;
+  routeMode?: AllocationRouteMode;
+  toCategoryId?: string | null;
+  amount: Centavos;
+  note: string;
+  occurredAt: string;
+}
+
+export async function updateTransactionWithRollback(
+  original: Transaction,
+  input: UpdateTransactionInput,
+): Promise<Transaction> {
+  if (!Number.isInteger(input.amount) || input.amount <= 0) {
+    throw new Error("Amount must be greater than zero.");
+  }
+  const resolvedToAccountId =
+    original.type === "transfer"
+      ? (input.toAccountId ?? original.to_account_id)
+      : null;
+  if (original.type === "transfer") {
+    if (!resolvedToAccountId) {
+      throw new Error("Destination account is required for transfers.");
+    }
+    if (input.accountId === resolvedToAccountId) {
+      throw new Error("Source and destination accounts must be different.");
+    }
+  }
+
+  let oldSplit: Record<string, Centavos> = {};
+  try {
+    oldSplit = original.split_json
+      ? (JSON.parse(original.split_json) as Record<string, Centavos>)
+      : {};
+  } catch {
+    oldSplit = {};
+  }
+
+  if (!isTauriRuntime()) {
+    const ts = nowIso();
+    // 1. Roll back original balance & envelope effects
+    let accounts = readFallback<Account>(FALLBACK_ACCOUNTS_KEY).map((a) => {
+      if (original.type === "expense" && a.id === original.account_id) {
+        return { ...a, total_balance: a.total_balance + original.amount, updated_at: ts };
+      }
+      if (original.type === "income" && a.id === original.account_id) {
+        return { ...a, total_balance: a.total_balance - original.amount, updated_at: ts };
+      }
+      if (original.type === "transfer") {
+        if (a.id === original.account_id) {
+          return { ...a, total_balance: a.total_balance + original.amount, updated_at: ts };
+        }
+        if (original.to_account_id && a.id === original.to_account_id) {
+          return { ...a, total_balance: a.total_balance - original.amount, updated_at: ts };
+        }
+      }
+      return a;
+    });
+
+    let allocs = readFallback<AccountAllocation>(FALLBACK_ALLOCATIONS_KEY).map((al) => {
+      if (
+        original.type === "expense" &&
+        original.category_id &&
+        al.account_id === original.account_id &&
+        al.category_id === original.category_id
+      ) {
+        return { ...al, allocated_amount: al.allocated_amount + original.amount, updated_at: ts };
+      }
+      if (
+        original.type === "income" &&
+        al.account_id === original.account_id &&
+        oldSplit[al.category_id]
+      ) {
+        return { ...al, allocated_amount: al.allocated_amount - oldSplit[al.category_id], updated_at: ts };
+      }
+      if (original.type === "transfer") {
+        if (
+          original.category_id &&
+          al.account_id === original.account_id &&
+          al.category_id === original.category_id
+        ) {
+          return { ...al, allocated_amount: al.allocated_amount + original.amount, updated_at: ts };
+        }
+        if (
+          original.to_account_id &&
+          al.account_id === original.to_account_id &&
+          oldSplit[al.category_id]
+        ) {
+          return { ...al, allocated_amount: al.allocated_amount - oldSplit[al.category_id], updated_at: ts };
+        }
+      }
+      return al;
+    });
+
+    // Persist rolled-back state briefly so computeRouteSplit sees post-rollback balances
+    writeFallback(FALLBACK_ACCOUNTS_KEY, accounts);
+    writeFallback(FALLBACK_ALLOCATIONS_KEY, allocs);
+
+    // 2. Compute new split for income/transfer
+    let newSplit: Record<string, Centavos> = {};
+    let newCategoryId = input.categoryId;
+    let newToCategoryId: string | null = null;
+    if (original.type === "income") {
+      const mode: AllocationRouteMode =
+        input.routeMode ?? (input.categoryId ? "single" : "auto");
+      const res = await computeRouteSplit(
+        input.accountId,
+        input.amount,
+        mode,
+        input.categoryId,
+      );
+      newSplit = res.split;
+      newCategoryId = res.resolvedToCategoryId;
+    } else if (original.type === "transfer" && resolvedToAccountId) {
+      const mode: AllocationRouteMode =
+        input.routeMode ?? (input.toCategoryId ? "single" : "auto");
+      const res = await computeRouteSplit(
+        resolvedToAccountId,
+        input.amount,
+        mode,
+        input.toCategoryId,
+      );
+      newSplit = res.split;
+      newToCategoryId = res.resolvedToCategoryId;
+    }
+
+    // 3. Apply new balance & envelope effects
+    accounts = accounts.map((a) => {
+      if (original.type === "expense" && a.id === input.accountId) {
+        return { ...a, total_balance: a.total_balance - input.amount, updated_at: ts };
+      }
+      if (original.type === "income" && a.id === input.accountId) {
+        return { ...a, total_balance: a.total_balance + input.amount, updated_at: ts };
+      }
+      if (original.type === "transfer") {
+        if (a.id === input.accountId) {
+          return { ...a, total_balance: a.total_balance - input.amount, updated_at: ts };
+        }
+        if (resolvedToAccountId && a.id === resolvedToAccountId) {
+          return { ...a, total_balance: a.total_balance + input.amount, updated_at: ts };
+        }
+      }
+      return a;
+    });
+
+    allocs = allocs.map((al) => {
+      if (
+        original.type === "expense" &&
+        newCategoryId &&
+        al.account_id === input.accountId &&
+        al.category_id === newCategoryId
+      ) {
+        return { ...al, allocated_amount: al.allocated_amount - input.amount, updated_at: ts };
+      }
+      if (
+        original.type === "income" &&
+        al.account_id === input.accountId &&
+        newSplit[al.category_id]
+      ) {
+        return { ...al, allocated_amount: al.allocated_amount + newSplit[al.category_id], updated_at: ts };
+      }
+      if (original.type === "transfer") {
+        if (
+          newCategoryId &&
+          al.account_id === input.accountId &&
+          al.category_id === newCategoryId
+        ) {
+          return { ...al, allocated_amount: al.allocated_amount - input.amount, updated_at: ts };
+        }
+        if (
+          resolvedToAccountId &&
+          al.account_id === resolvedToAccountId &&
+          newSplit[al.category_id]
+        ) {
+          return { ...al, allocated_amount: al.allocated_amount + newSplit[al.category_id], updated_at: ts };
+        }
+      }
+      return al;
+    });
+
+    const updatedTx: Transaction = {
+      ...original,
+      account_id: input.accountId,
+      to_account_id: resolvedToAccountId,
+      category_id: newCategoryId,
+      to_category_id: newToCategoryId,
+      amount: input.amount,
+      note: input.note.trim(),
+      split_json: JSON.stringify(newSplit),
+      occurred_at: input.occurredAt,
+    };
+
+    writeFallback(FALLBACK_ACCOUNTS_KEY, accounts);
+    writeFallback(FALLBACK_ALLOCATIONS_KEY, allocs);
+    const txs = readFallback<Transaction>(FALLBACK_TRANSACTIONS_KEY);
+    writeFallback(
+      FALLBACK_TRANSACTIONS_KEY,
+      txs.map((t) => (t.id === original.id ? updatedTx : t)),
+    );
+    return updatedTx;
+  }
+
+  const db = await getDb();
+  const ts = nowIso();
+  return withWriteLock(async () => {
+    // 1. Reverse original balance & envelope effects
+    if (original.type === "expense") {
+      await db.execute(
+        "UPDATE accounts SET total_balance = total_balance + $1, updated_at = $2 WHERE id = $3",
+        [original.amount, ts, original.account_id],
+      );
+      if (original.category_id) {
+        await db.execute(
+          `UPDATE account_allocations
+           SET allocated_amount = allocated_amount + $1, updated_at = $2
+           WHERE account_id = $3 AND category_id = $4`,
+          [original.amount, ts, original.account_id, original.category_id],
+        );
+      }
+    } else if (original.type === "income") {
+      await db.execute(
+        "UPDATE accounts SET total_balance = total_balance - $1, updated_at = $2 WHERE id = $3",
+        [original.amount, ts, original.account_id],
+      );
+      for (const [catId, delta] of Object.entries(oldSplit)) {
+        if (delta === 0) continue;
+        await db.execute(
+          `UPDATE account_allocations
+           SET allocated_amount = allocated_amount - $1, updated_at = $2
+           WHERE account_id = $3 AND category_id = $4`,
+          [delta, ts, original.account_id, catId],
+        );
+      }
+    } else if (original.type === "transfer") {
+      await db.execute(
+        "UPDATE accounts SET total_balance = total_balance + $1, updated_at = $2 WHERE id = $3",
+        [original.amount, ts, original.account_id],
+      );
+      if (original.to_account_id) {
+        await db.execute(
+          "UPDATE accounts SET total_balance = total_balance - $1, updated_at = $2 WHERE id = $3",
+          [original.amount, ts, original.to_account_id],
+        );
+      }
+      if (original.category_id) {
+        await db.execute(
+          `UPDATE account_allocations
+           SET allocated_amount = allocated_amount + $1, updated_at = $2
+           WHERE account_id = $3 AND category_id = $4`,
+          [original.amount, ts, original.account_id, original.category_id],
+        );
+      }
+      if (original.to_account_id) {
+        for (const [catId, delta] of Object.entries(oldSplit)) {
+          if (delta === 0) continue;
+          await db.execute(
+            `UPDATE account_allocations
+             SET allocated_amount = allocated_amount - $1, updated_at = $2
+             WHERE account_id = $3 AND category_id = $4`,
+            [delta, ts, original.to_account_id, catId],
+          );
+        }
+      }
+    }
+
+    // 2. Compute new split based on post-rollback balances
+    let newSplit: Record<string, Centavos> = {};
+    let newCategoryId = input.categoryId;
+    let newToCategoryId: string | null = null;
+    if (original.type === "income") {
+      const mode: AllocationRouteMode =
+        input.routeMode ?? (input.categoryId ? "single" : "auto");
+      const res = await computeRouteSplit(
+        input.accountId,
+        input.amount,
+        mode,
+        input.categoryId,
+      );
+      newSplit = res.split;
+      newCategoryId = res.resolvedToCategoryId;
+    } else if (original.type === "transfer" && resolvedToAccountId) {
+      const mode: AllocationRouteMode =
+        input.routeMode ?? (input.toCategoryId ? "single" : "auto");
+      const res = await computeRouteSplit(
+        resolvedToAccountId,
+        input.amount,
+        mode,
+        input.toCategoryId,
+      );
+      newSplit = res.split;
+      newToCategoryId = res.resolvedToCategoryId;
+    }
+
+    // 3. Apply updated balance & envelope effects
+    if (original.type === "expense") {
+      await db.execute(
+        "UPDATE accounts SET total_balance = total_balance - $1, updated_at = $2 WHERE id = $3",
+        [input.amount, ts, input.accountId],
+      );
+      if (newCategoryId) {
+        await db.execute(
+          `UPDATE account_allocations
+           SET allocated_amount = allocated_amount - $1, updated_at = $2
+           WHERE account_id = $3 AND category_id = $4`,
+          [input.amount, ts, input.accountId, newCategoryId],
+        );
+      }
+    } else if (original.type === "income") {
+      await db.execute(
+        "UPDATE accounts SET total_balance = total_balance + $1, updated_at = $2 WHERE id = $3",
+        [input.amount, ts, input.accountId],
+      );
+      for (const [catId, delta] of Object.entries(newSplit)) {
+        if (delta === 0) continue;
+        await db.execute(
+          `UPDATE account_allocations
+           SET allocated_amount = allocated_amount + $1, updated_at = $2
+           WHERE account_id = $3 AND category_id = $4`,
+          [delta, ts, input.accountId, catId],
+        );
+      }
+    } else if (original.type === "transfer" && resolvedToAccountId) {
+      await db.execute(
+        "UPDATE accounts SET total_balance = total_balance - $1, updated_at = $2 WHERE id = $3",
+        [input.amount, ts, input.accountId],
+      );
+      await db.execute(
+        "UPDATE accounts SET total_balance = total_balance + $1, updated_at = $2 WHERE id = $3",
+        [input.amount, ts, resolvedToAccountId],
+      );
+      if (newCategoryId) {
+        await db.execute(
+          `UPDATE account_allocations
+           SET allocated_amount = allocated_amount - $1, updated_at = $2
+           WHERE account_id = $3 AND category_id = $4`,
+          [input.amount, ts, input.accountId, newCategoryId],
+        );
+      }
+      for (const [catId, delta] of Object.entries(newSplit)) {
+        if (delta === 0) continue;
+        await db.execute(
+          `UPDATE account_allocations
+           SET allocated_amount = allocated_amount + $1, updated_at = $2
+           WHERE account_id = $3 AND category_id = $4`,
+          [delta, ts, resolvedToAccountId, catId],
+        );
+      }
+    }
+
+    const updatedTx: Transaction = {
+      ...original,
+      account_id: input.accountId,
+      to_account_id: resolvedToAccountId,
+      category_id: newCategoryId,
+      to_category_id: newToCategoryId,
+      amount: input.amount,
+      note: input.note.trim(),
+      split_json: JSON.stringify(newSplit),
+      occurred_at: input.occurredAt,
+    };
+
+    await db.execute(
+      `UPDATE transactions
+       SET account_id = $1,
+           to_account_id = $2,
+           category_id = $3,
+           to_category_id = $4,
+           amount = $5,
+           note = $6,
+           split_json = $7,
+           occurred_at = $8
+       WHERE id = $9`,
+      [
+        updatedTx.account_id,
+        updatedTx.to_account_id,
+        updatedTx.category_id,
+        updatedTx.to_category_id,
+        updatedTx.amount,
+        updatedTx.note,
+        updatedTx.split_json,
+        updatedTx.occurred_at,
+        updatedTx.id,
+      ],
+    );
+
+    return updatedTx;
+  });
+}
+
 export async function updateTransactionMeta(
   id: string,
   input: { note: string; occurredAt: string },

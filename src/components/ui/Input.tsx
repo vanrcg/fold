@@ -1,6 +1,7 @@
-import type { InputHTMLAttributes } from "react";
+import type { InputHTMLAttributes, Ref } from "react";
 
 interface InputProps extends InputHTMLAttributes<HTMLInputElement> {
+  ref?: Ref<HTMLInputElement>;
   label?: string;
   hint?: string;
   error?: string;
@@ -9,6 +10,7 @@ interface InputProps extends InputHTMLAttributes<HTMLInputElement> {
 }
 
 export function Input({
+  ref,
   label,
   hint,
   error,
@@ -37,6 +39,7 @@ export function Input({
           </span>
         )}
         <input
+          ref={ref}
           id={inputId}
           className={`h-10 w-full rounded-[var(--radius-md)] bg-[var(--input-bg)] border px-3.5 text-sm text-[var(--fg-primary)] placeholder:text-[var(--fg-muted)] transition-all duration-200 ease-smooth focus:outline-none focus:bg-[var(--bg-surface)] focus:border-[var(--input-focus)] focus:shadow-[var(--shadow-focus)] ${
             error ? "border-[var(--fin-expense)]" : "border-[var(--input-border)]"

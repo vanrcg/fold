@@ -199,6 +199,92 @@ describe("db.ts fallback storage flows", () => {
     await expect(db.restoreFullBackup(broken)).rejects.toThrow(/Broken foreign key/);
     expect((await db.exportFullBackup()).transactions).toHaveLength(520);
   });
+
+  it("updates transactions atomically with rollback/re-apply and edits/pauses recurring items", async () => {
+    const db = await import("./db");
+
+    const card = await db.createAccount({
+      name: "Card",
+      type: "card",
+      total_balance: 100000,
+      maintaining_balance: 0,
+      visual_color: "#1e293b",
+    });
+    const wallet = await db.createAccount({
+      name: "Wallet",
+      type: "wallet",
+      total_balance: 50000,
+      maintaining_balance: 0,
+      visual_color: "#0f766e",
+    });
+    const food = await db.createCategory({ name: "Food" });
+    const bills = await db.createCategory({ name: "Bills" });
+
+    await db.saveAccountAllocations(
+      card,
+      [
+        { categoryId: food.id, targetPercent: 50, exactAmount: 50000 },
+        { categoryId: bills.id, targetPercent: 50, exactAmount: 50000 },
+      ],
+      true,
+    );
+
+    // Record 100 expense on Card/Food -> Card 900, Food 400
+    const exp = await db.recordExpense({
+      accountId: card.id,
+      categoryId: food.id,
+      amount: 10000,
+      note: "Lunch",
+      occurredAt: "2026-01-10",
+    });
+
+    // Edit to 250 expense on Card/Bills -> Card 750, Food restored to 500, Bills 250
+    const edited = await db.updateTransactionWithRollback(exp, {
+      accountId: card.id,
+      categoryId: bills.id,
+      amount: 25000,
+      note: "Electric bill",
+      occurredAt: "2026-01-11",
+    });
+    expect(edited.id).toBe(exp.id);
+    expect(edited.amount).toBe(25000);
+    expect(edited.category_id).toBe(bills.id);
+
+    const accounts = await db.listAccounts();
+    expect(accounts.find((a) => a.id === card.id)?.total_balance).toBe(75000);
+    const allocs = await db.listAllocationsByAccount(card.id);
+    expect(allocs.find((a) => a.category_id === food.id)?.allocated_amount).toBe(50000);
+    expect(allocs.find((a) => a.category_id === bills.id)?.allocated_amount).toBe(25000);
+
+    // Recurring create, edit, pause/resume
+    const rec = await db.createRecurringTransaction({
+      name: "Internet",
+      type: "expense",
+      accountId: card.id,
+      categoryId: bills.id,
+      amount: 150000,
+      cadence: "monthly",
+      nextDueDate: "2026-01-31",
+    });
+    await db.updateRecurringTransaction(rec.id, {
+      name: "Fiber Internet",
+      type: "expense",
+      accountId: wallet.id,
+      categoryId: null,
+      amount: 180000,
+      cadence: "monthly",
+      nextDueDate: "2026-02-15",
+    });
+    await db.setRecurringActive(rec.id, false);
+    let recs = await db.listRecurringTransactions();
+    expect(recs[0].name).toBe("Fiber Internet");
+    expect(recs[0].amount).toBe(180000);
+    expect(recs[0].is_active).toBe(0);
+
+    await db.setRecurringActive(rec.id, true);
+    recs = await db.listRecurringTransactions();
+    expect(recs[0].is_active).toBe(1);
+  });
 });
 
 describe("db.ts SQLite atomic restoreFullBackup", () => {

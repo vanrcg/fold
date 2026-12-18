@@ -282,6 +282,13 @@ export async function updateCategory(
 
   if (!isTauriRuntime()) {
     const existing = readFallback<Category>(FALLBACK_CATEGORIES_KEY);
+    if (
+      existing.some(
+        (c) => c.id !== id && c.name.toLowerCase() === trimmed.toLowerCase(),
+      )
+    ) {
+      throw new Error(`Category "${trimmed}" already exists.`);
+    }
     writeFallback(
       FALLBACK_CATEGORIES_KEY,
       existing.map((c) =>

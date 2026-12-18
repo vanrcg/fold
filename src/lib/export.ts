@@ -37,12 +37,15 @@ export function advanceDueDate(dateStr: string, cadence: RecurringCadence): stri
   return `${targetYear}-${nm}-${nd}`;
 }
 
-export function getTodayIsoDate(): string {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, "0");
-  const d = String(now.getDate()).padStart(2, "0");
+export function formatIsoDate(dt: Date): string {
+  const y = dt.getFullYear();
+  const m = String(dt.getMonth() + 1).padStart(2, "0");
+  const d = String(dt.getDate()).padStart(2, "0");
   return `${y}-${m}-${d}`;
+}
+
+export function getTodayIsoDate(): string {
+  return formatIsoDate(new Date());
 }
 
 function escapeCsv(val: string): string {

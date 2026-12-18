@@ -85,6 +85,75 @@ export async function createRecurringTransaction(
   return item;
 }
 
+export async function updateRecurringTransaction(
+  id: string,
+  input: CreateRecurringInput,
+): Promise<void> {
+  if (!input.name.trim()) throw new Error("Title is required.");
+  if (!Number.isInteger(input.amount) || input.amount <= 0) {
+    throw new Error("Amount must be greater than zero.");
+  }
+
+  if (!isTauriRuntime()) {
+    const existing = readFallback<RecurringTransaction>(FALLBACK_RECURRING_KEY);
+    writeFallback(
+      FALLBACK_RECURRING_KEY,
+      existing.map((r) =>
+        r.id === id
+          ? {
+              ...r,
+              name: input.name.trim(),
+              type: input.type,
+              account_id: input.accountId,
+              category_id: input.categoryId,
+              amount: input.amount,
+              cadence: input.cadence,
+              next_due_date: input.nextDueDate,
+            }
+          : r,
+      ),
+    );
+    return;
+  }
+
+  const db = await getDb();
+  await db.execute(
+    `UPDATE recurring_transactions
+     SET name = $1, type = $2, account_id = $3, category_id = $4, amount = $5, cadence = $6, next_due_date = $7
+     WHERE id = $8`,
+    [
+      input.name.trim(),
+      input.type,
+      input.accountId,
+      input.categoryId,
+      input.amount,
+      input.cadence,
+      input.nextDueDate,
+      id,
+    ],
+  );
+}
+
+export async function setRecurringActive(
+  id: string,
+  active: boolean,
+): Promise<void> {
+  const flag = active ? 1 : 0;
+  if (!isTauriRuntime()) {
+    const existing = readFallback<RecurringTransaction>(FALLBACK_RECURRING_KEY);
+    writeFallback(
+      FALLBACK_RECURRING_KEY,
+      existing.map((r) => (r.id === id ? { ...r, is_active: flag } : r)),
+    );
+    return;
+  }
+  const db = await getDb();
+  await db.execute(
+    "UPDATE recurring_transactions SET is_active = $1 WHERE id = $2",
+    [flag, id],
+  );
+}
+
 export async function deleteRecurringTransaction(id: string): Promise<void> {
   if (!isTauriRuntime()) {
     const existing = readFallback<RecurringTransaction>(FALLBACK_RECURRING_KEY);
