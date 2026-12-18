@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Fold Dark Mode Launcher Icon & Native Splash -->
+    <color name="fold_splash_bg">#FF15171B</color>
+    <color name="ic_launcher_bg_start">#FF22252B</color>
+    <color name="ic_launcher_bg_end">#FF15171B</color>
+    <color name="ic_launcher_crest_start">#FFF4F4F1</color>
+    <color name="ic_launcher_crest_end">#FFDCDDD8</color>
+    <color name="ic_launcher_crest_flat">#FFECECE9</color>
+    <color name="ic_launcher_cutout">#FF181A1F</color>
+</resources>

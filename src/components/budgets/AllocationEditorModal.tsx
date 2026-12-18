@@ -424,10 +424,10 @@ export function AllocationEditorModal({
       <form
         id="allocation-editor-form"
         onSubmit={handleSubmit}
-        className="space-y-4 max-h-[68vh] overflow-y-auto pr-1"
+        className="space-y-4"
       >
-        {/* Total Allocation Meter + % / Amount Mode Toggle */}
-        <div className="rounded-[var(--radius-md)] bg-[var(--bg-subtle)] p-3.5 space-y-2.5">
+        {/* Total Allocation Meter + % / Amount Mode Toggle (sticky while scrolling) */}
+        <div className="sticky top-0 z-10 rounded-[var(--radius-md)] bg-[var(--bg-subtle)] p-3.5 space-y-2.5 shadow-[var(--shadow-sm)]">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
             <div className="flex items-center gap-2 font-money">
               {inputMode === "percent" ? (

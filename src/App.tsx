@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, MotionConfig, motion } from "motion/react";
 import type {
   Account,
@@ -11,6 +11,7 @@ import type {
   TransactionType,
 } from "./types/domain";
 import { PAGE_VARIANTS } from "./lib/motion";
+import { registerBackHandler } from "./lib/androidBack";
 import {
   applyAccountRebalance,
   createAccount,
@@ -104,6 +105,7 @@ function App() {
   const [txPresetAccountId, setTxPresetAccountId] = useState<string | null>(null);
   const [txPresetCategoryId, setTxPresetCategoryId] = useState<string | null>(null);
   const [toast, setToast] = useState<ToastMessage | null>(null);
+  const lastBackExitRef = useRef<number>(0);
 
   const showErrorToast = useCallback((err: unknown, fallback: string) => {
     setToast({
@@ -112,6 +114,27 @@ function App() {
       text: getErrorMessage(err, fallback),
     });
   }, []);
+
+  // Root Android Back handler: return to Overview from other tabs, double-back to exit
+  useEffect(() => {
+    return registerBackHandler(() => {
+      if (activeNav !== "overview") {
+        setActiveNav("overview");
+        return true;
+      }
+      const now = Date.now();
+      if (now - lastBackExitRef.current < 2000) {
+        return false;
+      }
+      lastBackExitRef.current = now;
+      setToast({
+        id: now,
+        tone: "success",
+        text: "Swipe back again to exit Fold.",
+      });
+      return true;
+    });
+  }, [activeNav]);
 
   const refreshAccounts = useCallback(async () => {
     setAllAccounts(await listAccounts(true));

@@ -82,9 +82,17 @@ export function VaultOverview({
   onQuickSpendEnvelope,
 }: VaultOverviewProps) {
   const [archivedOpen, setArchivedOpen] = useState(false);
+  const [mobileInspectorOpen, setMobileInspectorOpen] = useState(false);
   const [confirmDeleteAccount, setConfirmDeleteAccount] =
     useState<Account | null>(null);
   const [deletingAccount, setDeletingAccount] = useState(false);
+
+  const handleSelectAccountCard = (accountId: string) => {
+    onSelectAccount(accountId);
+    if (typeof window !== "undefined" && window.innerWidth < 1024) {
+      setMobileInspectorOpen(true);
+    }
+  };
   useEffect(() => {
     if (accounts.length === 0) {
       if (selectedAccountId !== null) onSelectAccount(null);
@@ -359,7 +367,7 @@ export function VaultOverview({
                       ink={preset.ink}
                       currency={currency}
                       selected={selected?.id === card.id}
-                      onClick={() => onSelectAccount(card.id)}
+                      onClick={() => handleSelectAccountCard(card.id)}
                     />
                   </motion.div>
                 );
@@ -428,7 +436,7 @@ export function VaultOverview({
                     maintainingBalance={acc.maintaining_balance}
                     currency={currency}
                     selected={selected?.id === acc.id}
-                    onClick={() => onSelectAccount(acc.id)}
+                    onClick={() => handleSelectAccountCard(acc.id)}
                   />
                 </motion.div>
               ))}
@@ -437,9 +445,9 @@ export function VaultOverview({
         </section>
       </div>
 
-      {/* RIGHT FOCUS STAGE (5 cols): Live Dynamic Budget Allocation Inspector */}
+      {/* RIGHT FOCUS STAGE (5 cols, desktop >= lg): Live Dynamic Budget Allocation Inspector */}
       {selected && (
-        <div className="lg:col-span-5">
+        <div className="hidden lg:block lg:col-span-5">
           <AnimatePresence mode="wait">
             <motion.div
               key={selected.id}
@@ -676,6 +684,143 @@ export function VaultOverview({
           )}
         </section>
       )}
+
+      {/* Mobile Bottom-Sheet Account Inspector (< lg) */}
+      <Modal
+        open={mobileInspectorOpen && Boolean(selected)}
+        onClose={() => setMobileInspectorOpen(false)}
+        title={selected?.name ?? "Account"}
+        subtitle={
+          selected
+            ? `${selected.issuer ? `${selected.issuer} · ` : ""}${
+                selected.type === "card"
+                  ? "Card"
+                  : selected.type === "wallet"
+                    ? "Wallet"
+                    : "E-Wallet"
+              }`
+            : undefined
+        }
+      >
+        {selected && (
+          <div className="space-y-5 pb-2">
+            {/* Quick account actions */}
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                variant="secondary"
+                size="sm"
+                leftIcon={<Pencil className="h-3.5 w-3.5" />}
+                onClick={() => {
+                  setMobileInspectorOpen(false);
+                  onEditAccount(selected);
+                }}
+              >
+                Edit
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                leftIcon={<Archive className="h-3.5 w-3.5" />}
+                onClick={() => {
+                  setMobileInspectorOpen(false);
+                  onArchiveAccount(selected);
+                }}
+              >
+                Archive
+              </Button>
+              {selectedAllocations.length > 0 && (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  leftIcon={<RefreshCw className="h-3.5 w-3.5" />}
+                  onClick={() => {
+                    setMobileInspectorOpen(false);
+                    onRebalanceAccount(selected);
+                  }}
+                >
+                  Rebalance
+                </Button>
+              )}
+              <Button
+                variant="primary"
+                size="sm"
+                leftIcon={<SlidersHorizontal className="h-3.5 w-3.5" />}
+                onClick={() => {
+                  setMobileInspectorOpen(false);
+                  onEditAllocations(selected);
+                }}
+              >
+                {selectedAllocations.length > 0 ? "Edit envelopes" : "Allocate"}
+              </Button>
+            </div>
+
+            {/* Balance strip */}
+            <div className="grid grid-cols-2 gap-3 rounded-[var(--radius-md)] bg-[var(--bg-subtle)] p-3.5 text-xs">
+              <div>
+                <p className="text-[var(--fg-muted)]">Total balance</p>
+                <p className="mt-0.5 font-money text-sm font-semibold text-[var(--fg-primary)]">
+                  {formatMoney(selected.total_balance, currency)}
+                </p>
+              </div>
+              <div>
+                <p className="text-[var(--fg-muted)]">Spendable</p>
+                <p className="mt-0.5 font-money text-sm font-semibold text-[var(--fin-income)]">
+                  {formatMoney(selectedSpendable, currency)}
+                </p>
+              </div>
+              {selected.maintaining_balance > 0 && (
+                <div className="col-span-2 flex items-center justify-between border-t border-[var(--border-subtle)] pt-2">
+                  <span className="inline-flex items-center gap-1 text-[var(--fg-muted)]">
+                    <Lock className="h-3 w-3" /> Maintaining reserve
+                  </span>
+                  <span className="font-money font-medium text-[var(--fg-secondary)]">
+                    {formatMoney(selected.maintaining_balance, currency)}
+                  </span>
+                </div>
+              )}
+            </div>
+
+            {/* Envelopes */}
+            {selectedAllocations.length === 0 ? (
+              <div className="flex flex-col items-center justify-center gap-2 rounded-[var(--radius-md)] bg-[var(--bg-subtle)]/65 px-4 py-6 text-center">
+                <PieChart className="h-5 w-5 text-[var(--fg-muted)]" />
+                <p className="text-xs font-medium text-[var(--fg-secondary)]">
+                  {formatMoney(selectedSpendable, currency)} ready to allocate
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-3.5">
+                {selectedAllocations.map((al) => {
+                  const cat = categoryMap.get(al.category_id);
+                  return (
+                    <EnvelopeBar
+                      key={al.id}
+                      name={cat?.name ?? "Category"}
+                      color={cat?.color ?? "#5b7cfa"}
+                      targetPercent={al.target_percent}
+                      allocatedAmount={al.allocated_amount}
+                      targetAmount={
+                        selectedTargetSplit?.allocations[al.category_id] ?? 0
+                      }
+                      currency={currency}
+                      onClick={() => {
+                        setMobileInspectorOpen(false);
+                        onQuickSpendEnvelope(selected.id, al.category_id);
+                      }}
+                    />
+                  );
+                })}
+                <div className="flex items-center justify-between border-t border-[var(--border-subtle)] pt-3 text-xs">
+                  <span className="text-[var(--fg-muted)]">Unallocated</span>
+                  <span className="font-money font-medium text-[var(--fg-secondary)]">
+                    {formatMoney(selectedUnallocated, currency)}
+                  </span>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </Modal>
 
       <Modal
         open={Boolean(confirmDeleteAccount)}

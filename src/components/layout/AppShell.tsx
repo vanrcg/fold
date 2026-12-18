@@ -1,4 +1,11 @@
-import { useState, type CSSProperties, type ReactNode } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+  type TouchEvent,
+} from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
   ArrowLeftRight,
@@ -17,6 +24,7 @@ import {
   X,
 } from "lucide-react";
 import type { ResolvedTheme } from "../../lib/theme";
+import { registerBackHandler } from "../../lib/androidBack";
 import { SPRING_CRISP } from "../../lib/motion";
 import { Button } from "../ui/Button";
 import { Logo } from "../ui/Logo";
@@ -67,9 +75,56 @@ export function AppShell({
 }: AppShellProps) {
   const [collapsed, setCollapsed] = useState(false);
   const [fabOpen, setFabOpen] = useState(false);
+  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
   const sidebarWidth = collapsed
     ? "var(--sidebar-collapsed)"
     : "var(--sidebar-width)";
+
+  useEffect(() => {
+    if (!fabOpen) return;
+    return registerBackHandler(() => {
+      setFabOpen(false);
+      return true;
+    });
+  }, [fabOpen]);
+
+  const handleMainTouchStart = (e: TouchEvent<HTMLElement>) => {
+    if (window.innerWidth >= 768 || e.touches.length !== 1) return;
+    const touch = e.touches[0];
+    // Preserve Android / HyperOS system edge-back gesture zones (28px left/right)
+    if (touch.clientX < 28 || touch.clientX > window.innerWidth - 28) {
+      touchStartRef.current = null;
+      return;
+    }
+    const target = e.target as HTMLElement | null;
+    if (
+      target?.closest(
+        "input, textarea, select, [data-swipe-ignore], .overflow-x-auto",
+      )
+    ) {
+      touchStartRef.current = null;
+      return;
+    }
+    touchStartRef.current = { x: touch.clientX, y: touch.clientY };
+  };
+
+  const handleMainTouchEnd = (e: TouchEvent<HTMLElement>) => {
+    const start = touchStartRef.current;
+    touchStartRef.current = null;
+    if (!start || e.changedTouches.length !== 1) return;
+    const end = e.changedTouches[0];
+    const dx = end.clientX - start.x;
+    const dy = end.clientY - start.y;
+    if (Math.abs(dx) < 56 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+
+    const currentIdx = MOBILE_PRIMARY_NAV.findIndex((t) => t.id === activeNav);
+    if (currentIdx === -1) return;
+    const nextIdx = dx < 0 ? currentIdx + 1 : currentIdx - 1;
+    if (nextIdx >= 0 && nextIdx < MOBILE_PRIMARY_NAV.length) {
+      setFabOpen(false);
+      onSelectNav(MOBILE_PRIMARY_NAV[nextIdx].id);
+    }
+  };
 
   const triggerMobileAction = (action: "expense" | "income" | "transfer") => {
     setFabOpen(false);
@@ -231,7 +286,11 @@ export function AppShell({
           </div>
         </header>
 
-        <main className="flex-1 px-4 pt-3 pb-28 md:px-8 md:pt-2 md:pb-10">
+        <main
+          onTouchStart={handleMainTouchStart}
+          onTouchEnd={handleMainTouchEnd}
+          className="flex-1 px-4 pt-3 pb-28 md:px-8 md:pt-2 md:pb-10"
+        >
           {children}
         </main>
       </div>
@@ -308,7 +367,7 @@ export function AppShell({
       {/* Mobile Fixed Bottom Tab Bar (< md) */}
       <nav
         aria-label="Primary navigation"
-        className="safe-bottom fixed inset-x-0 bottom-0 z-30 flex md:hidden items-stretch border-t border-[var(--border-subtle)] bg-[var(--sidebar-bg)]/95 backdrop-blur-md px-1"
+        className="safe-bottom fixed inset-x-0 bottom-0 z-30 flex md:hidden items-stretch border-t border-[var(--border-subtle)] bg-[var(--sidebar-bg)]/95 backdrop-blur-md px-1.5 pt-1"
       >
         {MOBILE_PRIMARY_NAV.map(({ id, label, icon: Icon }) => {
           const active = activeNav === id;
@@ -320,12 +379,19 @@ export function AppShell({
                 setFabOpen(false);
                 onSelectNav(id);
               }}
-              className={`relative flex flex-1 min-h-[56px] flex-col items-center justify-center gap-1 px-1 py-1.5 text-[11px] font-medium transition-colors cursor-pointer ${
+              className={`relative flex flex-1 min-h-[54px] flex-col items-center justify-center gap-1 rounded-[var(--radius-md)] px-1 py-1.5 text-[11px] font-medium transition-all active:scale-95 cursor-pointer ${
                 active ? "text-[var(--accent)]" : "text-[var(--fg-muted)]"
               }`}
             >
-              <Icon className="h-[18px] w-[18px] shrink-0" />
-              <span className="truncate leading-none">{label}</span>
+              {active && (
+                <motion.span
+                  layoutId="mobile-nav-pill"
+                  transition={SPRING_CRISP}
+                  className="absolute inset-x-1.5 inset-y-1 rounded-[var(--radius-md)] bg-[var(--accent-soft)]"
+                />
+              )}
+              <Icon className="relative z-10 h-[18px] w-[18px] shrink-0" />
+              <span className="relative z-10 truncate leading-none">{label}</span>
             </button>
           );
         })}
